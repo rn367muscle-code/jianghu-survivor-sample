@@ -1,0 +1,518 @@
+import * as THREE from 'three';
+import { createEnemy, createPlayer, setEnemyFlash } from './src/figures.js';
+import { createEffects } from './src/effects.js';
+
+const SPEED = 5.2;
+const SLASH_COOLDOWN = 0.8;
+const SWING_TIME = 0.18;
+const HALF_ARC = 55 * Math.PI / 180;
+const SLASH_RADIUS = 3;
+const DAMAGE = 12;
+const MAX_ENEMIES = 40;
+const SPAWN_INTERVAL = 0.6;
+const TURN = Math.PI * 2;
+
+const params = new URLSearchParams(location.search);
+const spawnEnabled = params.get('enemies') !== '0';
+let seed = 2166136261;
+for (const character of params.get('seed') ?? String(Math.random())) {
+  seed = Math.imul(seed ^ character.codePointAt(0), 16777619) >>> 0;
+}
+function spawnRandom() {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+
+function showWebGLFallback() {
+  document.querySelector('#game').hidden = true;
+  document.querySelector('#webgl-fallback').hidden = false;
+}
+
+function createRenderer() {
+  try {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    if (!context) return null;
+
+    // The renderer reports construction failures before throwing. The fallback handles them here.
+    const previousConsole = THREE.getConsoleFunction();
+    THREE.setConsoleFunction(() => {});
+    try {
+      return new THREE.WebGLRenderer({ canvas, context, antialias: true });
+    } finally {
+      THREE.setConsoleFunction(previousConsole);
+    }
+  } catch {
+    return null;
+  }
+}
+
+document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
+document.addEventListener('dblclick', event => event.preventDefault());
+let lastTap = null;
+document.addEventListener('touchend', event => {
+  if (event.touches.length || event.changedTouches.length !== 1) {
+    lastTap = null;
+    return;
+  }
+  const { clientX: x, clientY: y } = event.changedTouches[0];
+  const time = event.timeStamp;
+  if (lastTap && time - lastTap.time < 300 && Math.hypot(x - lastTap.x, y - lastTap.y) < 24) {
+    event.preventDefault();
+    lastTap = null;
+    return;
+  }
+  lastTap = { x, y, time };
+}, { passive: false });
+
+const renderer = createRenderer();
+if (renderer) startGame(renderer);
+else showWebGLFallback();
+
+function startGame(renderer) {
+  let running = true;
+  renderer.domElement.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    running = false;
+    resetInput();
+    showWebGLFallback();
+  });
+
+  const field = document.querySelector('#field');
+  const killsOutput = document.querySelector('#kills');
+  const fpsOutput = document.querySelector('#fps');
+  const vignette = document.querySelector('#vignette');
+  field.append(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x101d20);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+  scene.add(new THREE.AmbientLight(0xb7d3d5, 1.45));
+  const sun = new THREE.DirectionalLight(0xffe5b9, 2.45);
+  sun.position.set(-5, 9, 4);
+  scene.add(sun);
+
+  function makeGround() {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 64;
+    const ink = tile.getContext('2d');
+    ink.fillStyle = '#26383a';
+    ink.fillRect(0, 0, 64, 64);
+    ink.fillStyle = '#223335';
+    ink.fillRect(0, 0, 32, 32);
+    ink.fillRect(32, 32, 32, 32);
+    const wash = ink.createRadialGradient(37, 28, 2, 37, 28, 23);
+    wash.addColorStop(0, '#111f233d');
+    wash.addColorStop(1, '#111f2300');
+    ink.fillStyle = wash;
+    ink.fillRect(0, 0, 64, 64);
+    ink.fillStyle = '#71858226';
+    for (let offset = 0; offset < 64; offset += 32) {
+      ink.fillRect(offset, 0, 1, 64);
+      ink.fillRect(0, offset, 64, 1);
+    }
+    ink.fillStyle = '#83958c36';
+    ink.fillRect(0, 0, 3, 3);
+    ink.fillRect(32, 32, 2, 2);
+    const texture = new THREE.CanvasTexture(tile);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(64, 64);
+    texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(256, 256), new THREE.MeshBasicMaterial({ map: texture }));
+    mesh.rotation.x = -Math.PI / 2;
+    scene.add(mesh);
+    return mesh;
+  }
+
+  const ground = makeGround();
+  const player = createPlayer();
+  player.root.rotation.y = Math.PI / 2;
+  scene.add(player.root);
+  const enemies = Array.from({ length: spawnEnabled ? MAX_ENEMIES : 0 }, () => {
+    const enemy = createEnemy();
+    scene.add(enemy.root);
+    return enemy;
+  });
+  const effects = createEffects(scene, document.querySelector('#numbers'), HALF_ARC, SLASH_RADIUS);
+
+  const keys = new Set();
+  const moveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']);
+  window.addEventListener('keydown', event => {
+    if (moveKeys.has(event.code)) {
+      event.preventDefault();
+      keys.add(event.code);
+    }
+  });
+  window.addEventListener('keyup', event => keys.delete(event.code));
+  const joystick = { active: false, x: 0, y: 0 };
+  const joystickBase = document.querySelector('#joystick');
+  const controlsHint = document.querySelector('#controls-hint');
+  const keyboardHint = controlsHint.textContent;
+  const deadZone = 0.1;
+  let joystickPointer = null;
+
+  function showTouchControls(show) {
+    joystickBase.hidden = !show;
+    controlsHint.textContent = show ? '拖曳搖桿移動，斷水刀自動朝最後移動方向揮砍' : keyboardHint;
+  }
+
+  const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  showTouchControls(hasTouch && window.matchMedia('(pointer: coarse), (hover: none)').matches);
+  window.addEventListener('pointerdown', event => {
+    if (!running) return;
+    if (event.pointerType === 'touch') showTouchControls(true);
+    if (event.pointerType === 'mouse' && !joystick.active) showTouchControls(false);
+  }, { capture: true });
+  window.addEventListener('pointermove', event => {
+    if (event.pointerType === 'mouse' && !joystick.active && !joystickBase.hidden) showTouchControls(false);
+  });
+
+  function setKnob(x, y) {
+    joystickBase.style.setProperty('--knob-x', `${x}px`);
+    joystickBase.style.setProperty('--knob-y', `${y}px`);
+  }
+
+  function updateJoystick(event) {
+    if (event.pointerId !== joystickPointer) return;
+    const { left, top, width, height } = joystickBase.getBoundingClientRect();
+    const radius = width / 2;
+    const x = (event.clientX - left - width / 2) / radius;
+    const y = (event.clientY - top - height / 2) / radius;
+    const distance = Math.hypot(x, y);
+    const clamp = Math.max(1, distance);
+    setKnob(x / clamp * radius, y / clamp * radius);
+
+    const scale = distance > deadZone
+      ? (Math.min(1, distance) - deadZone) / ((1 - deadZone) * distance)
+      : 0;
+    joystick.x = scale ? x * scale : 0;
+    joystick.y = scale ? y * scale : 0;
+  }
+
+  function resetJoystick() {
+    const pointer = joystickPointer;
+    joystickPointer = null;
+    Object.assign(joystick, { active: false, x: 0, y: 0 });
+    setKnob(0, 0);
+    if (pointer !== null && joystickBase.hasPointerCapture(pointer)) {
+      joystickBase.releasePointerCapture(pointer);
+    }
+  }
+
+  joystickBase.addEventListener('pointerdown', event => {
+    if (!running || event.pointerType !== 'touch' || joystick.active) return;
+    joystickBase.setPointerCapture(event.pointerId);
+    joystickPointer = event.pointerId;
+    joystick.active = true;
+    updateJoystick(event);
+  });
+  joystickBase.addEventListener('pointermove', updateJoystick);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    joystickBase.addEventListener(type, event => {
+      if (event.pointerId === joystickPointer) resetJoystick();
+    });
+  }
+
+  function resetInput() {
+    keys.clear();
+    resetJoystick();
+  }
+  window.addEventListener('blur', resetInput);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) resetInput();
+  });
+
+  let width = 1;
+  let height = 1;
+  let viewRadius = 0;
+  function resize() {
+    if (!running) return;
+    width = Math.max(1, field.clientWidth);
+    height = Math.max(1, field.clientHeight);
+    const halfWidth = Math.max(5, 6.5 * width / height);
+    const halfHeight = halfWidth * height / width;
+    camera.left = -halfWidth;
+    camera.right = halfWidth;
+    camera.top = halfHeight;
+    camera.bottom = -halfHeight;
+    camera.updateProjectionMatrix();
+    const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(width, height, false);
+    effects.resize(pixelRatio);
+    viewRadius = Math.hypot(halfWidth, (halfHeight + 1.5) * Math.SQRT2);
+  }
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
+  window.visualViewport?.addEventListener('resize', resize);
+  resize();
+
+  const position = player.root.position;
+  const follow = new THREE.Vector3();
+  const lastMoveDir = new THREE.Vector3(1, 0, 0);
+  let walkPhase = 0;
+  let gait = 0;
+  let facingAngle = Math.PI / 2;
+  let slashCount = 0;
+  let slashAge = SWING_TIME;
+  let slashTimer = SLASH_COOLDOWN;
+  let slashAngle = facingAngle;
+  let slashX = 0;
+  let slashZ = 0;
+  let kills = 0;
+  let enemyCount = 0;
+  let spawnTimer = SPAWN_INTERVAL;
+  let hitstop = 0;
+  let shake = 0;
+  let touchFlash = 0;
+  let visualTime = 0;
+
+  function angleDelta(from, to) {
+    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  }
+
+  function smooth(start, end, value) {
+    const t = THREE.MathUtils.clamp((value - start) / (end - start), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function swingProgress(progress) {
+    return smooth(0.16, 0.86, progress);
+  }
+
+  function movePlayer(dt) {
+    const x = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    const z = Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'));
+    const moveX = x + joystick.x;
+    const moveZ = z + joystick.y;
+    const magnitude = Math.hypot(moveX, moveZ);
+    const moving = magnitude > 0;
+    if (moving) {
+      lastMoveDir.set(moveX, 0, moveZ).normalize();
+      position.addScaledVector(lastMoveDir, SPEED * dt * Math.min(1, magnitude) * (slashAge < SWING_TIME ? 0.72 : 1));
+      walkPhase += dt * 13;
+    }
+    gait += (Number(moving) - gait) * (1 - Math.exp(-16 * dt));
+    const look = slashAge < SWING_TIME ? slashAngle : Math.atan2(lastMoveDir.x, lastMoveDir.z);
+    facingAngle += angleDelta(facingAngle, look) * (1 - Math.exp(-19 * dt));
+    facingAngle = angleDelta(0, facingAngle);
+    player.root.rotation.y = facingAngle;
+  }
+
+  function posePlayer() {
+    const step = Math.sin(walkPhase) * gait;
+    const bob = Math.abs(step) * 0.066;
+    player.body.position.y = 0.82 + bob;
+    player.legs[0].rotation.x = step * 0.63;
+    player.legs[1].rotation.x = -step * 0.63;
+    const swinging = slashAge < SWING_TIME;
+    player.blade.visible = swinging;
+    player.handle.visible = !swinging;
+    if (!swinging) {
+      player.body.rotation.set(0, 0, 0);
+      player.leftArm.rotation.set(step * 0.38, 0, 0.12);
+      player.rightArm.rotation.set(-step * 0.38, 0, -0.12);
+      return;
+    }
+    const progress = slashAge / SWING_TIME;
+    const draw = smooth(0, 0.24, progress);
+    const swing = swingProgress(progress);
+    const followThrough = smooth(0.86, 1, progress);
+    const aim = angleDelta(facingAngle, slashAngle);
+    const sweep = (2 * swing - 1) * HALF_ARC;
+    player.body.rotation.set(-0.09 * draw, aim + sweep * 0.42 * draw, -0.13 * Math.sin(Math.PI * swing));
+    player.leftArm.rotation.set(-0.47 * draw, 0, 0.48 * draw + 0.12);
+    // Reach across the waist, then extend the weapon arm through the cut.
+    player.rightArm.rotation.order = 'YXZ';
+    player.rightArm.rotation.set(
+      THREE.MathUtils.lerp(-0.34, -1.39, draw) + 0.57 * followThrough,
+      THREE.MathUtils.lerp(0.48, sweep * 0.58, draw),
+      THREE.MathUtils.lerp(1.3, -0.23, draw),
+    );
+    player.blade.rotation.set(THREE.MathUtils.lerp(0.2, 1.38, draw), 0, -0.1);
+  }
+
+  function spawnEnemy() {
+    const enemy = enemies.find(candidate => candidate.hp <= 0);
+    if (!enemy) return;
+    const angle = spawnRandom() * TURN;
+    const radius = viewRadius + Math.hypot(position.x - follow.x, position.z - follow.z) + 2 + spawnRandom() * 2.3;
+    const x = Math.sin(angle) * radius;
+    const z = Math.cos(angle) * radius;
+    enemy.root.position.set(position.x + x, 0, position.z + z);
+    enemy.root.rotation.y = Math.atan2(-x, -z);
+    enemy.root.visible = true;
+    enemy.hp = 30;
+    enemy.flash = 0;
+    enemy.vx = enemy.vz = 0;
+    enemy.phase = spawnRandom() * TURN;
+    enemy.speed = 1.63 + spawnRandom() * 0.64;
+    setEnemyFlash(enemy, false);
+    enemyCount++;
+  }
+
+  function moveEnemies(dt) {
+    const drag = Math.exp(-7.8 * dt);
+    for (const enemy of enemies) {
+      if (enemy.hp <= 0) continue;
+      const at = enemy.root.position;
+      const x = position.x - at.x;
+      const z = position.z - at.z;
+      const distance = Math.hypot(x, z);
+      if (distance > 0.7) {
+        const stride = Math.min(distance - 0.7, enemy.speed * dt) / distance;
+        at.x += x * stride;
+        at.z += z * stride;
+        const aim = Math.atan2(x, z);
+        enemy.root.rotation.y += angleDelta(enemy.root.rotation.y, aim) * (1 - Math.exp(-10 * dt));
+      } else {
+        touchFlash = 0.2;
+      }
+      at.x += enemy.vx * dt;
+      at.z += enemy.vz * dt;
+      enemy.vx *= drag;
+      enemy.vz *= drag;
+      enemy.phase += dt * (distance > 0.7 ? 9 : 2);
+      const step = Math.sin(enemy.phase);
+      enemy.body.position.y = 0.69 + Math.abs(step) * 0.04;
+      for (const { arm, leg, side } of enemy.limbs) {
+        arm.rotation.x = -0.39 + side * step * 0.23;
+        leg.rotation.x = -side * step * 0.45;
+      }
+      if (enemy.flash > 0) {
+        enemy.flash -= dt;
+        if (enemy.flash <= 0) setEnemyFlash(enemy, false);
+      }
+    }
+  }
+
+  function slashHits() {
+    const dx = Math.sin(slashAngle);
+    const dz = Math.cos(slashAngle);
+    const minDot = Math.cos(HALF_ARC);
+    let connected = false;
+    for (const enemy of enemies) {
+      if (enemy.hp <= 0) continue;
+      const at = enemy.root.position;
+      const x = at.x - slashX;
+      const z = at.z - slashZ;
+      const distance = Math.hypot(x, z);
+      if (distance > SLASH_RADIUS || x * dx + z * dz < distance * minDot) continue;
+
+      connected = true;
+      enemy.hp -= DAMAGE;
+      const killed = enemy.hp <= 0;
+      effects.hit(at.x, at.z, DAMAGE, killed, dx, dz);
+      if (killed) {
+        enemy.root.visible = false;
+        enemyCount--;
+        kills++;
+      } else {
+        enemy.vx = dx * 5.5;
+        enemy.vz = dz * 5.5;
+        enemy.flash = 0.1;
+        setEnemyFlash(enemy, true);
+      }
+    }
+    if (connected) {
+      killsOutput.value = String(kills);
+      hitstop = 0.05;
+      shake = 0.17;
+    }
+  }
+
+  function simulate(dt) {
+    movePlayer(dt);
+    if (spawnEnabled) {
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnTimer += SPAWN_INTERVAL;
+        spawnEnemy();
+      }
+    }
+    touchFlash = Math.max(0, touchFlash - dt * 0.78);
+    moveEnemies(dt);
+    slashTimer -= dt;
+    if (slashAge < SWING_TIME) {
+      const before = slashAge;
+      slashAge = Math.min(SWING_TIME, slashAge + dt);
+      if (before < SWING_TIME * 0.54 && slashAge >= SWING_TIME * 0.54) slashHits();
+    }
+    if (slashTimer <= 0) {
+      slashTimer += SLASH_COOLDOWN;
+      slashAge = 0;
+      slashAngle = Math.atan2(lastMoveDir.x, lastMoveDir.z);
+      slashX = position.x;
+      slashZ = position.z;
+      slashCount++;
+      effects.startSlash(slashX, slashZ, slashAngle);
+    }
+    posePlayer();
+    effects.step(dt, swingProgress(slashAge / SWING_TIME));
+  }
+
+  function draw(dt, simulationDt) {
+    follow.lerp(position, 1 - Math.exp(-5.5 * simulationDt));
+    visualTime += dt;
+    const strength = shake * shake * 5.4;
+    const x = follow.x + Math.sin(visualTime * 121) * strength;
+    const z = follow.z + Math.cos(visualTime * 143) * strength;
+    shake = Math.max(0, shake - dt);
+    camera.position.set(x, 16, z + 16);
+    camera.lookAt(x, 0, z);
+    camera.updateMatrixWorld();
+    ground.position.set(Math.round(follow.x / 4) * 4, 0, Math.round(follow.z / 4) * 4);
+    vignette.style.opacity = touchFlash;
+    effects.drawNumbers(camera, width, height);
+    renderer.render(scene, camera);
+  }
+
+  let previousTime = performance.now();
+  let fpsTime = 0;
+  let frames = 0;
+  function frame(now) {
+    if (!running) return;
+    const elapsed = Math.max(0, (now - previousTime) / 1000);
+    previousTime = now;
+    const dt = Math.min(elapsed, 0.05);
+    const stopped = Math.min(hitstop, dt);
+    hitstop -= stopped;
+    const simulationDt = dt - stopped;
+    if (simulationDt > 0) simulate(simulationDt);
+    draw(dt, simulationDt);
+
+    fpsTime += elapsed;
+    frames++;
+    if (fpsTime >= 0.5) {
+      fpsOutput.value = String(Math.round(frames / fpsTime));
+      fpsTime = 0;
+      frames = 0;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  window.__game = {
+    get joystick() {
+      return { ...joystick };
+    },
+    getState() {
+      const keyboardMoving = keys.size > 0;
+      const joystickMoving = joystick.x !== 0 || joystick.y !== 0;
+      const inputSource = joystickMoving ? (keyboardMoving ? 'mixed' : 'joystick') : (keyboardMoving ? 'keyboard' : 'none');
+      return {
+        joystick: { ...joystick },
+        inputSource,
+        playerPos: { x: position.x, y: position.y, z: position.z },
+        facingAngle,
+        lastMoveDir: { x: lastMoveDir.x, y: lastMoveDir.y, z: lastMoveDir.z },
+        kills,
+        enemyCount,
+        slashCount,
+        slashing: slashAge < SWING_TIME,
+      };
+    },
+  };
+
+  requestAnimationFrame(frame);
+}

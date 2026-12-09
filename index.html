@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#101d20">
+  <link rel="icon" href="data:,">
+  <title>斷水刀</title>
+  <!-- Pinned three@0.187.0. CDN alternative: https://unpkg.com/three@0.187.0/build/three.module.js -->
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eee9d7; background: #101d20; }
+    html, body, #field, canvas, #joystick {
+      touch-action: none; overscroll-behavior: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
+    body { margin: 0; overflow: hidden; }
+    #field, #field canvas, #numbers, #vignette {
+      position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh;
+    }
+    #field canvas { display: block; }
+    #numbers, #vignette, header, footer { pointer-events: none; }
+    #vignette {
+      background: radial-gradient(ellipse at center, transparent 40%, #762b28 115%);
+      opacity: 0;
+    }
+    header {
+      position: fixed; top: 0; left: 0; right: 0; display: flex;
+      justify-content: space-between; align-items: flex-start;
+      padding: clamp(16px, 4vw, 42px); gap: 16px;
+      padding-top: max(clamp(16px, 4vw, 42px), env(safe-area-inset-top));
+      padding-left: max(clamp(16px, 4vw, 42px), env(safe-area-inset-left));
+      padding-right: max(clamp(16px, 4vw, 42px), env(safe-area-inset-right));
+      background: linear-gradient(#070e12b8, transparent);
+    }
+    h1 {
+      margin: 0; font: 700 clamp(30px, 5vw, 58px)/1.06 "Noto Serif TC", "PMingLiU", serif;
+      letter-spacing: .15em; text-shadow: 0 2px 14px #040809;
+    }
+    h1::after { content: ""; display: block; margin-top: 12px; width: 26px; height: 3px; background: #bc6855; }
+    .stats {
+      display: flex; gap: 16px; padding: 9px 14px; font-size: 13px;
+      background: #10191cda; border: 1px solid #b0b9a747; color: #b6c1b7;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    output { color: #f2e9cf; margin-left: .28em; }
+    #fps { display: inline-block; min-width: 2ch; }
+    #controls {
+      position: fixed;
+      left: calc(12px + env(safe-area-inset-left));
+      right: calc(12px + env(safe-area-inset-right));
+      bottom: calc(22px + env(safe-area-inset-bottom));
+      pointer-events: none;
+    }
+    footer { text-align: center; font-size: clamp(12px, 2.7vw, 14px); }
+    footer span { display: inline-block; padding: 8px 12px; background: #0c1619e8; border: 1px solid #b0b9a747; }
+    #joystick {
+      position: relative; width: 120px; height: 120px; margin: 0 0 12px 8px;
+      box-sizing: border-box; border: 1px solid #d1dac178; border-radius: 50%;
+      background: radial-gradient(circle, #132528b3, #192f328c 68%, #8eaba649);
+      box-shadow: inset 0 0 15px #060e12a6; pointer-events: auto;
+    }
+    #joystick-knob {
+      position: absolute; top: 50%; left: 50%; width: 52px; height: 52px;
+      border: 1px solid #dfebd379; border-radius: 50%; pointer-events: none;
+      background: radial-gradient(circle at 35% 30%, #a9c2b6b8, #324e51df);
+      transform: translate(-50%, -50%) translate(var(--knob-x, 0px), var(--knob-y, 0px));
+    }
+    #webgl-fallback {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      padding: 24px; padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
+        max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+      box-sizing: border-box; height: 100dvh;
+    }
+    #webgl-fallback p {
+      max-width: 28em; margin: 0; padding: 24px; text-align: center; line-height: 1.7;
+      background: #17272a; border: 1px solid #b0b9a747; border-radius: 8px;
+    }
+    [hidden] { display: none !important; }
+    .damage {
+      position: absolute; top: 0; left: 0; color: #ffd69b; font: 800 18px/1 system-ui, sans-serif;
+      text-shadow: 0 1px 4px #0a100f, 0 1px 1px #211007;
+    }
+    .damage.kill { color: #ff9a78; }
+  </style>
+</head>
+<body>
+  <div id="game">
+    <main id="field" aria-label="斷水刀戰場"></main>
+    <div id="numbers" aria-hidden="true"></div>
+    <div id="vignette" aria-hidden="true"></div>
+    <header>
+      <h1>斷水刀</h1>
+      <div class="stats"><span>擊倒 <output id="kills">0</output></span><span>FPS <output id="fps">—</output></span></div>
+    </header>
+    <div id="controls">
+      <div id="joystick" aria-label="移動搖桿" hidden><div id="joystick-knob"></div></div>
+      <footer><span id="controls-hint">WASD / 方向鍵 移動，斷水刀自動朝最後移動方向揮砍</span></footer>
+    </div>
+  </div>
+  <div id="webgl-fallback" role="alert" hidden>
+    <p>此裝置或瀏覽器不支援 WebGL2，無法顯示遊戲。請更新瀏覽器或改用較新的裝置。</p>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
