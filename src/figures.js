@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getHeroMaterials } from './textures.js';
 
 const cube = new THREE.BoxGeometry();
 const cylinder = new THREE.CylinderGeometry(1, 1, 1, 8);
@@ -11,15 +12,6 @@ const shadowInk = new THREE.MeshBasicMaterial({
 const cloth = color => new THREE.MeshStandardMaterial({ color, roughness: 0.91 });
 const boot = cloth(0x19232a);
 const hair = cloth(0x19232b);
-const skin = cloth(0xc78d67);
-const wrap = cloth(0xe0cfa8);
-const jade = cloth(0x3d8178);
-const robe = cloth(0x244d50);
-const belt = cloth(0x402f2c);
-const brass = cloth(0xca9650);
-const steel = new THREE.MeshStandardMaterial({
-  color: 0xb5e6df, roughness: 0.29, emissive: 0x1e5756, emissiveIntensity: 0.43,
-});
 const banditRobe = cloth(0x713e3b);
 const banditTrim = cloth(0xaa6751);
 const banditSkin = cloth(0xb78d73);
@@ -48,6 +40,7 @@ function silhouette(root, width) {
 }
 
 export function createPlayer() {
+  const { skin, hair, robe, jade, wrap, belt, brass, boot, steel } = getHeroMaterials();
   const root = new THREE.Group();
   silhouette(root, 0.52);
   const body = pivot(root, 0, 0.82);

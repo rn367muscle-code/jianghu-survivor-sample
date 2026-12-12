@@ -493,6 +493,34 @@ function startGame(renderer) {
   }
 
   window.__game = {
+    getHeroStats() {
+      let triangles = 0;
+      let shadowTriangles = 0;
+      let meshes = 0;
+      const materials = new Set();
+      // Include hidden weapon meshes so the count is stable during attacks.
+      player.root.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        meshes++;
+        const geometry = mesh.geometry;
+        const count = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+        if (geometry.type === 'CircleGeometry' && mesh.material.isMeshBasicMaterial) {
+          shadowTriangles += count;
+        } else {
+          triangles += count;
+          for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            materials.add(material);
+          }
+        }
+      });
+      return {
+        triangles, shadowTriangles, meshes,
+        materials: [...materials].map(material => ({
+          name: material.name, hasMap: !!material.map, hasNormalMap: !!material.normalMap,
+          roughness: material.roughness, metalness: material.metalness,
+        })),
+      };
+    },
     get joystick() {
       return { ...joystick };
     },
