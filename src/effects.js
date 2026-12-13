@@ -3,7 +3,7 @@ import * as THREE from 'three';
 const ARC_STEPS = 48;
 const TRAIL_TIME = 0.32;
 
-export function createEffects(scene, numberLayer, halfArc, radius) {
+function createArcGeometry(halfArc, radius) {
   const positions = [];
   const uvs = [];
   const indices = [];
@@ -25,6 +25,10 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
   arcGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   arcGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   arcGeometry.setIndex(indices);
+  return arcGeometry;
+}
+
+export function createEffects(scene, numberLayer, halfArc, radius) {
   const arcMaterial = new THREE.ShaderMaterial({
     uniforms: { sweep: { value: 0 }, fade: { value: 1 } },
     vertexShader: `
@@ -47,7 +51,7 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
       }`,
     side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
-  const arc = new THREE.Mesh(arcGeometry, arcMaterial);
+  const arc = new THREE.Mesh(createArcGeometry(halfArc, radius), arcMaterial);
   arc.visible = false;
   scene.add(arc);
   let arcAge = TRAIL_TIME;
@@ -106,6 +110,11 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
   const numberDuration = 0.64;
 
   return {
+    setSlashShape(halfArc, radius) {
+      const geometry = createArcGeometry(halfArc, radius);
+      arc.geometry.dispose();
+      arc.geometry = geometry;
+    },
     startSlash(x, z, angle) {
       arc.position.set(x, 0.96, z);
       arc.rotation.y = angle;

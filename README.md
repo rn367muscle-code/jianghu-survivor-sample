@@ -18,7 +18,7 @@ Play the hosted version on [GitHub Pages](https://rn367muscle-code.github.io/jia
 
 - Desktop movement uses WASD or the arrow keys. Diagonal keyboard movement uses the same speed as straight movement.
 - On mobile, drag the bottom-left joystick to move. Drag farther from the center to move faster and release to stop. Up maps to world −Z and right maps to world +X. Keyboard and joystick input can be combined.
-- 斷水刀 swings automatically every 0.8 seconds toward the last direction you moved. It starts facing world +X.
+- 斷水刀 swings automatically on a base interval of 0.8 seconds toward the last direction you moved. It starts facing world +X.
 - Bandits spawn outside the camera view. Contact briefly reddens the screen and the player is invincible.
 
 ## Mobile
@@ -26,6 +26,15 @@ Play the hosted version on [GitHub Pages](https://rn367muscle-code.github.io/jia
 - The joystick appears on touch devices or after the first touch on a hybrid device. Mouse use hides it.
 - The game fits the viewport in portrait and landscape, with a minimum visible world width of 10 units and a render pixel ratio capped at 2. The controls respect screen safe areas, and page scrolling and zoom gestures are disabled.
 - If WebGL2 is unavailable, renderer setup fails, or the graphics context is lost, the game displays a Traditional Chinese compatibility message.
+
+## Progression and affix test build
+
+Defeating 雜兵 or 快兵 earns 1 修為, and defeating 壯兵 earns 2. 斷水刀 levels up immediately and gains 8% compounded base damage per level. Level 8 takes 180 修為. Each run starts with one weapon roll. 凡品 has one 專屬 affix, while 精品 has one 專屬 and one 共用 affix. The weapon card shows the actual roll and current progress. Tuning lives in `src/progression.js`.
+
+- `?seed=river&affixseed=blade` reproduces the weapon roll. Changing only `affixseed` keeps the spawn RNG sequence.
+- `window.__game.getProgress()` shows level, progress toward the next level, lifetime earned XP (including XP discarded at cap), damage before any center bonus, and the current roll and multipliers.
+- `window.__game.addKills(8)` simulates eight 雜兵 kills. Pass a second argument to use another XP value, such as `addKills(2, 'tough')`. The `elite` and `boss` types are available for XP testing.
+- `window.__game.rerollForTest('blade', { rarity: '精品', exclusive: '探鋒', shared: '調律' })` fixes the rarity and affix identities while the seed determines points. Omit the second argument for a seeded random roll. The reroll updates combat, the trail, and the card during the existing run.
 
 ## Debug
 

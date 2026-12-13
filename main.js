@@ -1,27 +1,40 @@
 import * as THREE from 'three';
 import { createEnemy, createPlayer, posePlayer, setEnemyFlash } from './src/figures.js';
 import { createEffects } from './src/effects.js';
+import { CONFIG, addXp, createProgress, damageMultiplier, formatAffix, resolveEffects, rollAffixes } from './src/progression.js';
 
 const SPEED = 5.2;
 const SLASH_COOLDOWN = 0.8;
 const SWING_TIME = 0.18;
 const HALF_ARC = 55 * Math.PI / 180;
 const SLASH_RADIUS = 3;
-const DAMAGE = 12;
+const BASE_DAMAGE = 12;
 const MAX_ENEMIES = 40;
+const ENEMY_TYPES = [
+  { id: 'zako', phaseMin: 0, phaseMax: 0.70, hp: 30, speedMul: 1, scale: 1 },
+  { id: 'fast', phaseMin: 0.70, phaseMax: 0.85, hp: 22, speedMul: 1.35, scale: 0.88 },
+  { id: 'tough', phaseMin: 0.85, phaseMax: 1, hp: 54, speedMul: 0.78, scale: 1.2 },
+];
 const SPAWN_INTERVAL = 0.6;
 const TURN = Math.PI * 2;
 
 const params = new URLSearchParams(location.search);
 const spawnEnabled = params.get('enemies') !== '0';
-let seed = 2166136261;
-for (const character of params.get('seed') ?? String(Math.random())) {
-  seed = Math.imul(seed ^ character.codePointAt(0), 16777619) >>> 0;
+const runSeed = params.get('seed') ?? String(Math.random());
+const affixSeed = JSON.stringify([runSeed, params.get('affixseed')]);
+
+function seededRandom(seedText) {
+  let seed = 2166136261;
+  for (const character of String(seedText)) {
+    seed = Math.imul(seed ^ character.codePointAt(0), 16777619) >>> 0;
+  }
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
 }
-function spawnRandom() {
-  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-  return seed / 4294967296;
-}
+
+const spawnRandom = seededRandom(runSeed);
 
 function showWebGLFallback() {
   document.querySelector('#game').hidden = true;
@@ -134,7 +147,84 @@ function startGame(renderer) {
     scene.add(enemy.root);
     return enemy;
   });
-  const effects = createEffects(scene, document.querySelector('#numbers'), HALF_ARC, SLASH_RADIUS);
+  const progress = createProgress();
+  let totalXp = 0;
+  let roll = rollAffixes(seededRandom(affixSeed));
+  let modifiers = resolveEffects(roll.affixes);
+  const halfArc = () => HALF_ARC * modifiers.arcMul;
+  const radius = () => SLASH_RADIUS * modifiers.lengthMul;
+  const effectiveDamage = () => BASE_DAMAGE * damageMultiplier(progress.level) * modifiers.damageMul;
+  const slashCooldown = () => SLASH_COOLDOWN / modifiers.intervalDiv;
+  const nextThreshold = () => progress.level === CONFIG.maxLevel ? null : CONFIG.threshold(progress.level);
+  const effects = createEffects(scene, document.querySelector('#numbers'), halfArc(), radius());
+
+  const weaponCard = document.querySelector('#weapon-card');
+  const weaponLevel = document.querySelector('#weapon-level');
+  const weaponXp = document.querySelector('#weapon-xp');
+  const weaponBar = document.querySelector('#weapon-bar');
+  const weaponRarity = document.querySelector('#weapon-rarity');
+  const weaponAffixes = document.querySelector('#weapon-affixes');
+  const levelFlash = document.querySelector('#level-flash');
+  let flashAnimation;
+  let glowAnimation;
+
+  function updateProgressHud() {
+    const threshold = nextThreshold();
+    weaponLevel.textContent = `斷水刀 Lv ${progress.level}${threshold === null ? ' 滿級' : ''}`;
+    weaponXp.textContent = threshold === null ? 'MAX' : `修為 ${progress.xp}/${threshold}`;
+    weaponBar.max = threshold ?? 1;
+    weaponBar.value = threshold === null ? 1 : progress.xp;
+  }
+
+  function updateAffixHud() {
+    weaponRarity.textContent = roll.rarity;
+    weaponRarity.dataset.rarity = roll.rarity;
+    weaponAffixes.replaceChildren(...roll.affixes.map(affix => {
+      const line = document.createElement('li');
+      line.textContent = formatAffix(affix);
+      return line;
+    }));
+  }
+
+  function recordKills(count, type) {
+    const amount = CONFIG.xp[type] * count;
+    kills += count;
+    killsOutput.value = String(kills);
+    totalXp += amount;
+    const levelsGained = addXp(progress, amount);
+    updateProgressHud();
+    if (levelsGained) {
+      levelFlash.textContent = `斷水刀 Lv${progress.level}`;
+      flashAnimation?.cancel();
+      glowAnimation?.cancel();
+      flashAnimation = levelFlash.animate(
+        [{ opacity: 1 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }],
+        { duration: 1200, easing: 'ease-out' },
+      );
+      glowAnimation = weaponCard.animate(
+        [{ boxShadow: '0 0 18px #f4d78aab' }, { boxShadow: '0 0 0 #f4d78a00' }],
+        { duration: 800, easing: 'ease-out' },
+      );
+    }
+  }
+
+  function getProgress() {
+    return {
+      ...progress,
+      threshold: nextThreshold(),
+      maxLevel: CONFIG.maxLevel,
+      totalXp,
+      damageMultiplier: damageMultiplier(progress.level),
+      affixDamageMul: modifiers.damageMul,
+      effectiveDamage: effectiveDamage(),
+      rarity: roll.rarity,
+      affixes: roll.affixes.map(affix => ({ ...affix })),
+      effects: { ...modifiers },
+    };
+  }
+
+  updateProgressHud();
+  updateAffixHud();
 
   const STICK_RADIUS = 52; // Knob travel; the visual base radius is 60px.
   const DEADZONE = 0.08;
@@ -304,7 +394,7 @@ function startGame(renderer) {
   let facingAngle = Math.PI / 2;
   let slashCount = 0;
   let slashAge = SWING_TIME;
-  let slashTimer = SLASH_COOLDOWN;
+  let slashTimer = slashCooldown();
   let slashAngle = facingAngle;
   let slashX = 0;
   let slashZ = 0;
@@ -388,11 +478,16 @@ function startGame(renderer) {
     enemy.root.position.set(position.x + x, 0, position.z + z);
     enemy.root.rotation.y = Math.atan2(-x, -z);
     enemy.root.visible = true;
-    enemy.hp = 30;
+    const phase = spawnRandom();
+    const type = ENEMY_TYPES.find(candidate => phase < candidate.phaseMax);
+    enemy.type = type.id;
+    enemy.hp = type.hp;
+    enemy.root.scale.setScalar(type.scale);
     enemy.flash = 0;
     enemy.vx = enemy.vz = 0;
-    enemy.phase = spawnRandom() * TURN;
-    enemy.speed = 1.63 + spawnRandom() * 0.64;
+    // Remap the variant's phase bucket without advancing the spawn RNG again.
+    enemy.phase = (phase - type.phaseMin) / (type.phaseMax - type.phaseMin) * TURN;
+    enemy.speed = (1.63 + spawnRandom() * 0.64) * type.speedMul;
     setEnemyFlash(enemy, false);
     enemyCount++;
   }
@@ -435,7 +530,10 @@ function startGame(renderer) {
   function slashHits() {
     const dx = Math.sin(slashAngle);
     const dz = Math.cos(slashAngle);
-    const minDot = Math.cos(HALF_ARC);
+    const arc = halfArc();
+    const minDot = Math.cos(arc);
+    const centerDot = Math.cos(arc / 3);
+    const reach = radius();
     let connected = false;
     for (const enemy of enemies) {
       if (enemy.hp <= 0) continue;
@@ -443,16 +541,18 @@ function startGame(renderer) {
       const x = at.x - slashX;
       const z = at.z - slashZ;
       const distance = Math.hypot(x, z);
-      if (distance > SLASH_RADIUS || x * dx + z * dz < distance * minDot) continue;
+      const dot = x * dx + z * dz;
+      if (distance > reach || dot < distance * minDot) continue;
 
       connected = true;
-      enemy.hp -= DAMAGE;
+      const damage = effectiveDamage() * (dot >= distance * centerDot ? modifiers.centerMul : 1);
+      enemy.hp -= damage;
       const killed = enemy.hp <= 0;
-      effects.hit(at.x, at.z, DAMAGE, killed, dx, dz);
+      effects.hit(at.x, at.z, Math.round(damage), killed, dx, dz);
       if (killed) {
         enemy.root.visible = false;
         enemyCount--;
-        kills++;
+        recordKills(1, enemy.type);
       } else {
         enemy.vx = dx * 5.5;
         enemy.vz = dz * 5.5;
@@ -461,7 +561,6 @@ function startGame(renderer) {
       }
     }
     if (connected) {
-      killsOutput.value = String(kills);
       hitstop = 0.05;
       shake = 0.17;
     }
@@ -485,7 +584,7 @@ function startGame(renderer) {
       if (before < SWING_TIME * 0.54 && slashAge >= SWING_TIME * 0.54) slashHits();
     }
     if (slashTimer <= 0) {
-      slashTimer += SLASH_COOLDOWN;
+      slashTimer += slashCooldown();
       slashAge = 0;
       slashAngle = Math.atan2(lastMoveDir.x, lastMoveDir.z);
       slashX = position.x;
@@ -538,6 +637,24 @@ function startGame(renderer) {
   }
 
   window.__game = {
+    getProgress,
+    addKills(count, type = 'zako') {
+      const knownType = Object.prototype.hasOwnProperty.call(CONFIG.xp, type);
+      if (!Number.isSafeInteger(count) || count < 0 || !knownType) {
+        throw new RangeError('無效的擊倒數或敵人類型');
+      }
+      if (count > 0) recordKills(count, type);
+      return getProgress();
+    },
+    rerollForTest(seed = affixSeed, forced) {
+      const previousCooldown = slashCooldown();
+      roll = rollAffixes(seededRandom(seed), forced);
+      modifiers = resolveEffects(roll.affixes);
+      slashTimer *= slashCooldown() / previousCooldown;
+      effects.setSlashShape(halfArc(), radius());
+      updateAffixHud();
+      return getProgress();
+    },
     // Pose-only override: simulation, facing, cooldown and damage keep running.
     previewPose(mode, t = 0) {
       if (mode !== null && mode !== 'idle' && mode !== 'walk' && mode !== 'slash') {

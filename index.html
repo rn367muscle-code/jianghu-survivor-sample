@@ -29,8 +29,8 @@
       opacity: 0;
     }
     header {
-      position: fixed; top: 0; left: 0; right: 0; display: flex;
-      justify-content: space-between; align-items: flex-start;
+      position: fixed; top: 0; left: 0; right: 0; display: grid;
+      grid-template-columns: minmax(0, 1fr) auto; align-items: start;
       padding: clamp(16px, 4vw, 42px); gap: 16px;
       padding-top: max(clamp(16px, 4vw, 42px), env(safe-area-inset-top));
       padding-left: max(clamp(16px, 4vw, 42px), env(safe-area-inset-left));
@@ -46,6 +46,27 @@
       display: flex; gap: 16px; padding: 9px 14px; font-size: 13px;
       background: #10191cda; border: 1px solid #b0b9a747; color: #b6c1b7;
       font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    @media (max-width: 420px) {
+      header { column-gap: 8px; row-gap: 10px; }
+      .stats { flex-wrap: wrap; gap: 4px 10px; padding: 7px 9px; }
+    }
+    .weapon-hud { grid-column: 1 / -1; display: grid; }
+    #weapon-card {
+      justify-self: start; box-sizing: border-box; max-width: 100%;
+      padding: 8px 10px; border: 1px solid #b0b9a747; border-radius: 6px;
+      background: #10191ce8; font-size: 12px; line-height: 1.45;
+    }
+    .weapon-heading { display: flex; align-items: center; gap: 8px; }
+    #weapon-level { font-size: 14px; }
+    #weapon-rarity { padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; color: #c2cbbb; }
+    #weapon-rarity[data-rarity="精品"] { color: #f0ce83; }
+    #weapon-xp { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+    #weapon-bar { display: block; width: 100%; height: 6px; accent-color: #85c4ab; }
+    #weapon-affixes { list-style: none; padding: 0; margin: 4px 0 0; }
+    #level-flash {
+      justify-self: center; margin: 6px 0 0; opacity: 0; pointer-events: none;
+      color: #ffe4a2; font-size: 20px; font-weight: 700; text-shadow: 0 2px 8px #0a100f;
     }
     output { color: #f2e9cf; margin-left: .28em; }
     #fps { display: inline-block; min-width: 2ch; }
@@ -99,6 +120,18 @@
     <header>
       <h1>斷水刀</h1>
       <div class="stats"><span>擊倒 <output id="kills">0</output></span><span>FPS <output id="fps">—</output></span></div>
+      <div class="weapon-hud">
+        <section id="weapon-card" aria-labelledby="weapon-level">
+          <div class="weapon-heading">
+            <strong id="weapon-level"></strong>
+            <span id="weapon-rarity"></span>
+          </div>
+          <p id="weapon-xp"></p>
+          <progress id="weapon-bar" aria-label="修為"></progress>
+          <ul id="weapon-affixes"></ul>
+        </section>
+        <p id="level-flash" role="status"></p>
+      </div>
     </header>
     <div id="controls">
       <div id="joystick" aria-label="移動搖桿" hidden><div id="joystick-knob"></div></div>
