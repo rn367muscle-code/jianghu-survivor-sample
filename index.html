@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#101d20">
   <link rel="icon" href="data:,">
-  <title>斷水刀</title>
+  <title>江湖倖存</title>
   <!-- Pinned three@0.187.0. CDN alternative: https://unpkg.com/three@0.187.0/build/three.module.js -->
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
   <style>
@@ -28,47 +28,41 @@
       background: radial-gradient(ellipse at center, transparent 40%, #762b28 115%);
       opacity: 0;
     }
-    header {
-      position: fixed; top: 0; left: 0; right: 0; display: grid;
-      grid-template-columns: minmax(0, 1fr) auto; align-items: start;
-      padding: clamp(16px, 4vw, 42px); gap: 16px;
-      padding-top: max(clamp(16px, 4vw, 42px), env(safe-area-inset-top));
-      padding-left: max(clamp(16px, 4vw, 42px), env(safe-area-inset-left));
-      padding-right: max(clamp(16px, 4vw, 42px), env(safe-area-inset-right));
-      background: linear-gradient(#070e12b8, transparent);
+    #hud {
+      position: fixed; top: 0; left: 0; right: 0; display: grid; gap: 4px;
+      padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+        6px max(8px, env(safe-area-inset-left));
+      background: linear-gradient(#070e12ed, #070e1200);
+      font-size: 11px; line-height: 1.28; font-variant-numeric: tabular-nums;
     }
-    h1 {
-      margin: 0; font: 700 clamp(30px, 5vw, 58px)/1.06 "Noto Serif TC", "PMingLiU", serif;
-      letter-spacing: .15em; text-shadow: 0 2px 14px #040809;
+    .stats, .hud-row { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px; }
+    .stats, .hud-row, .weapon-card, #toast, #evolution, #outcome > section {
+      padding: 4px 6px; border: 1px solid #b0b9a747; border-radius: 5px; background: #10191ceb;
     }
-    h1::after { content: ""; display: block; margin-top: 12px; width: 26px; height: 3px; background: #bc6855; }
-    .stats {
-      display: flex; gap: 16px; padding: 9px 14px; font-size: 13px;
-      background: #10191cda; border: 1px solid #b0b9a747; color: #b6c1b7;
-      font-variant-numeric: tabular-nums; white-space: nowrap;
+    .weapon-hud { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+    .weapon-heading { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; }
+    .rarity { color: #c2cbbb; }
+    .rarity[data-rarity="精品"], .route { color: #f0ce83; }
+    .weapon-xp { margin: 2px 0 0; }
+    progress { accent-color: #85c4ab; }
+    .weapon-bar, #boss-bar { display: block; width: 100%; height: 6px; }
+    #hp-bar { width: 50px; height: 7px; accent-color: #94cc93; }
+    #boss-bar { flex: 1; min-width: 40px; accent-color: #e3a459; }
+    .affixes { list-style: none; padding: 0; margin: 2px 0 0; overflow-wrap: anywhere; }
+    #toast { justify-self: center; color: #ffe4a2; max-width: 100%; }
+    #evolution { justify-self: center; width: min(310px, 94%); pointer-events: auto; }
+    #evolution h2 { font-size: 11px; margin: 0 0 3px; }
+    .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+    button { font: inherit; color: #ffebbf; cursor: pointer; touch-action: manipulation; }
+    .choices button, #restart {
+      min-height: 42px; background: #2c3935; border: 1px solid #a98d57; border-radius: 4px;
     }
-    @media (max-width: 420px) {
-      header { column-gap: 8px; row-gap: 10px; }
-      .stats { flex-wrap: wrap; gap: 4px 10px; padding: 7px 9px; }
-    }
-    .weapon-hud { grid-column: 1 / -1; display: grid; }
-    #weapon-card {
-      justify-self: start; box-sizing: border-box; max-width: 100%;
-      padding: 8px 10px; border: 1px solid #b0b9a747; border-radius: 6px;
-      background: #10191ce8; font-size: 12px; line-height: 1.45;
-    }
-    .weapon-heading { display: flex; align-items: center; gap: 8px; }
-    #weapon-level { font-size: 14px; }
-    #weapon-rarity { padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; color: #c2cbbb; }
-    #weapon-rarity[data-rarity="精品"] { color: #f0ce83; }
-    #weapon-xp { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
-    #weapon-bar { display: block; width: 100%; height: 6px; accent-color: #85c4ab; }
-    #weapon-affixes { list-style: none; padding: 0; margin: 4px 0 0; }
-    #level-flash {
-      justify-self: center; margin: 6px 0 0; opacity: 0; pointer-events: none;
-      color: #ffe4a2; font-size: 20px; font-weight: 700; text-shadow: 0 2px 8px #0a100f;
-    }
-    output { color: #f2e9cf; margin-left: .28em; }
+    .choices small { display: block; font-size: 10px; }
+    #outcome { position: fixed; inset: 0; display: grid; place-items: center; background: #090f13bd; }
+    #outcome > section { min-width: 180px; padding: 20px; text-align: center; }
+    #outcome h2 { margin: 0; }
+    #restart { padding-inline: 16px; }
+    output { color: #f2e9cf; }
     #fps { display: inline-block; min-width: 2ch; }
     #controls {
       position: fixed;
@@ -117,25 +111,28 @@
     <main id="field" aria-label="斷水刀戰場"></main>
     <div id="numbers" aria-hidden="true"></div>
     <div id="vignette" aria-hidden="true"></div>
-    <header>
-      <h1>斷水刀</h1>
-      <div class="stats"><span>擊倒 <output id="kills">0</output></span><span>FPS <output id="fps">—</output></span></div>
-      <div class="weapon-hud">
-        <section id="weapon-card" aria-labelledby="weapon-level">
-          <div class="weapon-heading">
-            <strong id="weapon-level"></strong>
-            <span id="weapon-rarity"></span>
-          </div>
-          <p id="weapon-xp"></p>
-          <progress id="weapon-bar" aria-label="修為"></progress>
-          <ul id="weapon-affixes"></ul>
-        </section>
-        <p id="level-flash" role="status"></p>
+    <header id="hud" aria-label="戰況">
+      <div class="stats">
+        <span>氣血 <progress id="hp-bar" aria-label="氣血"></progress> <output id="hp"></output></span>
+        <span>時間 <output id="timer">0:00</output></span>
+        <span>擊倒 <output id="kills">0</output></span>
+        <span>FPS <output id="fps">—</output></span>
       </div>
+      <div id="weapon-hud" class="weapon-hud"></div>
+      <div class="hud-row"><span id="passives"></span><span>精英印記 <output id="elite-tokens">0</output></span></div>
+      <div class="hud-row" id="boss-hud" hidden>頭目 <progress id="boss-bar" aria-label="頭目氣血"></progress> <output id="boss-hp"></output></div>
+      <div id="toast" role="status" hidden></div>
+      <section id="evolution" aria-labelledby="evolution-title" hidden>
+        <h2 id="evolution-title"></h2>
+        <div class="choices"><button type="button" data-route="A"></button><button type="button" data-route="B"></button></div>
+      </section>
     </header>
     <div id="controls">
       <div id="joystick" aria-label="移動搖桿" hidden><div id="joystick-knob"></div></div>
       <footer><span id="controls-hint">WASD / 方向鍵 移動，斷水刀自動朝最後移動方向揮砍</span></footer>
+    </div>
+    <div id="outcome" role="dialog" aria-labelledby="outcome-title" hidden>
+      <section><h2 id="outcome-title"></h2><p id="outcome-stats"></p><button id="restart" type="button">再來一局</button></section>
     </div>
   </div>
   <div id="webgl-fallback" role="alert" hidden>

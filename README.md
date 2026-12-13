@@ -1,4 +1,4 @@
-# 斷水刀
+# 江湖倖存
 
 A small static 2.5D browser prototype. No dependencies need to be installed and no build step is required.
 
@@ -19,7 +19,7 @@ Play the hosted version on [GitHub Pages](https://rn367muscle-code.github.io/jia
 - Desktop movement uses WASD or the arrow keys. Diagonal keyboard movement uses the same speed as straight movement.
 - On mobile, drag the bottom-left joystick to move. Drag farther from the center to move faster and release to stop. Up maps to world −Z and right maps to world +X. Keyboard and joystick input can be combined.
 - 斷水刀 swings automatically on a base interval of 0.8 seconds toward the last direction you moved. It starts facing world +X.
-- Bandits spawn outside the camera view. Contact briefly reddens the screen and the player is invincible.
+- Bandits spawn outside the camera view. Contact damages the player and briefly grants invulnerability. Defeat the boss to win.
 
 ## Mobile
 
@@ -27,27 +27,30 @@ Play the hosted version on [GitHub Pages](https://rn367muscle-code.github.io/jia
 - The game fits the viewport in portrait and landscape, with a minimum visible world width of 10 units and a render pixel ratio capped at 2. The controls respect screen safe areas, and page scrolling and zoom gestures are disabled.
 - If WebGL2 is unavailable, renderer setup fails, or the graphics context is lost, the game displays a Traditional Chinese compatibility message.
 
-## Progression and affix test build
+## Weapons and progression
 
-Defeating 雜兵 or 快兵 earns 1 修為, and defeating 壯兵 earns 2. 斷水刀 levels up immediately and gains 8% compounded base damage per level. Level 8 takes 180 修為. Each run starts with one weapon roll. 凡品 has one 專屬 affix, while 精品 has one 專屬 and one 共用 affix. The weapon card shows the actual roll and current progress. Tuning lives in `src/progression.js`.
+The run starts with 斷水刀. 穿雲鏢 unlocks at 25 kills and 鎮岳符 at 70. Kills credit 修為 directly to the weapon that landed the finishing hit. Each weapon rolls its affixes on acquisition, compounds base damage by 8% per level, and gains other upgrades through Lv8. The matching passive unlocks at Lv5.
 
-- `?seed=river&affixseed=blade` reproduces the weapon roll. Changing only `affixseed` keeps the spawn RNG sequence.
-- `window.__game.getProgress()` shows level, progress toward the next level, lifetime earned XP (including XP discarded at cap), damage before any center bonus, and the current roll and multipliers.
-- `window.__game.addKills(8)` simulates eight 雜兵 kills. Pass a second argument to use another XP value, such as `addKills(2, 'tough')`. The `elite` and `boss` types are available for XP testing.
-- `window.__game.rerollForTest('blade', { rarity: '精品', exclusive: '探鋒', shared: '調律' })` fixes the rarity and affix identities while the seed determines points. Omit the second argument for a seeded random roll. The reroll updates combat, the trail, and the card during the existing run.
+Elites first spawn at 1:00, then every 75 seconds. Each elite kill grants one 精英印記. At Lv8 with the matching passive, spend one token to choose a permanent A or B evolution. The boss arrives at 5:30. Tuning lives in `src/progression.js`.
 
 ## Debug
 
 - `?seed=river` sets the seed for spawn angles, distances, speeds, and animation phases. Spawn positions also depend on player movement and viewport size.
-- `?enemies=0` disables spawning. The blade still auto-attacks.
-- `window.__game.getState()` returns a snapshot with `playerPos`, `facingAngle`, `lastMoveDir`, `kills`, `enemyCount`, `slashCount`, and `slashing`. Vectors are plain `{x, y, z}` objects. `facingAngle` is the player's eased yaw in radians, with zero facing +Z and π/2 facing +X. `slashing` reports the active weapon animation and `slashCount` increments at the start of each swing.
-- Both `window.__game.joystick` and `getState().joystick` return an `{active, x, y}` snapshot. Screen-space axes range from −1 to 1, with positive X to the right and positive Y down. `getState().inputSource` reports `none`, `keyboard`, `joystick`, or `mixed`.
+- `?affixseed=blade` changes the affix rolls independently of the spawn seed. `?enemies=0` disables scheduled enemies while keeping combat and debug spawning active.
+- `window.__game.getProgress()` reports slots by `blade`, `dart`, and `talisman`, with the legacy blade fields also at the top level. `getStats()` reports hits and kills per weapon. `getState()` includes position, movement, HP, time, kills, and run status.
+- `grantWeapon(id)`, `grantPassive(id)`, `setLevel(id, level)`, `grantEliteToken(n)`, and `chooseEvolution(id, route)` exercise progression. `chooseEvolution` bypasses the normal eligibility check. `addKills(count, type)` credits simulated kills to the blade.
+- `spawnEnemy(type, x, z)`, `forceElite()`, `forceBoss()`, `getEnemies()`, `getArrays()`, `setTimeScale(x)`, and `skipTime(seconds)` exercise combat and pacing. `setInvincible(bool)`, `setHp(hp)`, and `killAll(type)` exercise end states.
+- `rerollForTest(seed, forced)` replaces the blade roll for debugging. For example, pass `{ rarity: '精品', exclusive: '迎鋒', shared: '調律' }` as the second argument. Coverage-expanding affixes restrict the shared slot to 凝勁.
+- `window.__game.joystick` and `getState().joystick` return touch input snapshots with `active`, `x`, and `y`. Positive axes point right and down in screen space.
 
 ## Structure
 
 - `index.html` contains the import map, HUD, and overlay styles.
 - `main.js` owns the scene, input, simulation, and debug API.
 - `src/figures.js` builds figures from shared low-poly primitives.
+- `src/combat.js` manages pooled darts and talisman fields.
+- `src/progression.js` defines weapon stats, levels, affixes, and encounter defaults.
+- `src/hud.js` renders progress, vitals, evolution choices, and outcomes.
 - `src/effects.js` renders blade trails, particles, and damage numbers.
 - `vendor/` contains the pinned Three.js 0.187.0 ES modules. Three.js is licensed under the MIT License.
 

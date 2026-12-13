@@ -1,21 +1,12 @@
 import * as THREE from 'three';
 import { createEnemy, createPlayer, posePlayer, setEnemyFlash } from './src/figures.js';
 import { createEffects } from './src/effects.js';
-import { CONFIG, addXp, createProgress, damageMultiplier, formatAffix, resolveEffects, rollAffixes } from './src/progression.js';
+import { CONFIG, addXp, createProgress, damageMultiplier, formatAffix, resolveAffixes, rollAffixes, weaponStats } from './src/progression.js';
+import { createCombat } from './src/combat.js';
+import { createHud } from './src/hud.js';
 
 const SPEED = 5.2;
-const SLASH_COOLDOWN = 0.8;
 const SWING_TIME = 0.18;
-const HALF_ARC = 55 * Math.PI / 180;
-const SLASH_RADIUS = 3;
-const BASE_DAMAGE = 12;
-const MAX_ENEMIES = 40;
-const ENEMY_TYPES = [
-  { id: 'zako', phaseMin: 0, phaseMax: 0.70, hp: 30, speedMul: 1, scale: 1 },
-  { id: 'fast', phaseMin: 0.70, phaseMax: 0.85, hp: 22, speedMul: 1.35, scale: 0.88 },
-  { id: 'tough', phaseMin: 0.85, phaseMax: 1, hp: 54, speedMul: 0.78, scale: 1.2 },
-];
-const SPAWN_INTERVAL = 0.6;
 const TURN = Math.PI * 2;
 
 const params = new URLSearchParams(location.search);
@@ -64,6 +55,7 @@ document.addEventListener('gesturestart', event => event.preventDefault(), { pas
 document.addEventListener('dblclick', event => event.preventDefault());
 let lastTap = null;
 document.addEventListener('touchend', event => {
+  if (event.target.closest?.('button')) return;
   if (event.touches.length || event.changedTouches.length !== 1) {
     lastTap = null;
     return;
@@ -142,89 +134,18 @@ function startGame(renderer) {
   const player = createPlayer();
   player.root.rotation.y = Math.PI / 2;
   scene.add(player.root);
-  const enemies = Array.from({ length: spawnEnabled ? MAX_ENEMIES : 0 }, () => {
-    const enemy = createEnemy();
-    scene.add(enemy.root);
-    return enemy;
-  });
-  const progress = createProgress();
-  let totalXp = 0;
-  let roll = rollAffixes(seededRandom(affixSeed));
-  let modifiers = resolveEffects(roll.affixes);
-  const halfArc = () => HALF_ARC * modifiers.arcMul;
-  const radius = () => SLASH_RADIUS * modifiers.lengthMul;
-  const effectiveDamage = () => BASE_DAMAGE * damageMultiplier(progress.level) * modifiers.damageMul;
-  const slashCooldown = () => SLASH_COOLDOWN / modifiers.intervalDiv;
-  const nextThreshold = () => progress.level === CONFIG.maxLevel ? null : CONFIG.threshold(progress.level);
-  const effects = createEffects(scene, document.querySelector('#numbers'), halfArc(), radius());
-
-  const weaponCard = document.querySelector('#weapon-card');
-  const weaponLevel = document.querySelector('#weapon-level');
-  const weaponXp = document.querySelector('#weapon-xp');
-  const weaponBar = document.querySelector('#weapon-bar');
-  const weaponRarity = document.querySelector('#weapon-rarity');
-  const weaponAffixes = document.querySelector('#weapon-affixes');
-  const levelFlash = document.querySelector('#level-flash');
-  let flashAnimation;
-  let glowAnimation;
-
-  function updateProgressHud() {
-    const threshold = nextThreshold();
-    weaponLevel.textContent = `斷水刀 Lv ${progress.level}${threshold === null ? ' 滿級' : ''}`;
-    weaponXp.textContent = threshold === null ? 'MAX' : `修為 ${progress.xp}/${threshold}`;
-    weaponBar.max = threshold ?? 1;
-    weaponBar.value = threshold === null ? 1 : progress.xp;
-  }
-
-  function updateAffixHud() {
-    weaponRarity.textContent = roll.rarity;
-    weaponRarity.dataset.rarity = roll.rarity;
-    weaponAffixes.replaceChildren(...roll.affixes.map(affix => {
-      const line = document.createElement('li');
-      line.textContent = formatAffix(affix);
-      return line;
-    }));
-  }
-
-  function recordKills(count, type) {
-    const amount = CONFIG.xp[type] * count;
-    kills += count;
-    killsOutput.value = String(kills);
-    totalXp += amount;
-    const levelsGained = addXp(progress, amount);
-    updateProgressHud();
-    if (levelsGained) {
-      levelFlash.textContent = `斷水刀 Lv${progress.level}`;
-      flashAnimation?.cancel();
-      glowAnimation?.cancel();
-      flashAnimation = levelFlash.animate(
-        [{ opacity: 1 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }],
-        { duration: 1200, easing: 'ease-out' },
-      );
-      glowAnimation = weaponCard.animate(
-        [{ boxShadow: '0 0 18px #f4d78aab' }, { boxShadow: '0 0 0 #f4d78a00' }],
-        { duration: 800, easing: 'ease-out' },
-      );
-    }
-  }
-
-  function getProgress() {
-    return {
-      ...progress,
-      threshold: nextThreshold(),
-      maxLevel: CONFIG.maxLevel,
-      totalXp,
-      damageMultiplier: damageMultiplier(progress.level),
-      affixDamageMul: modifiers.damageMul,
-      effectiveDamage: effectiveDamage(),
-      rarity: roll.rarity,
-      affixes: roll.affixes.map(affix => ({ ...affix })),
-      effects: { ...modifiers },
-    };
-  }
-
-  updateProgressHud();
-  updateAffixHud();
+  const enemies = [];
+  const enemyMaterials = new Map();
+  const weapons = Object.fromEntries(Object.keys(CONFIG.weapons).map(id => [id, {
+    id, ...createProgress(), owned: false, rarity: null, affixes: [], evolution: null, timer: 0,
+  }]));
+  const passives = new Set();
+  const hits = { blade: 0, dart: 0, talisman: 0 };
+  const weaponKills = { ...hits };
+  const stats = {};
+  const hud = createHud(weapons, passives, (id, route) => evolve(id, route, false));
+  const effects = createEffects(scene, document.querySelector('#numbers'), CONFIG.weapons.blade.base.arc, CONFIG.weapons.blade.base.radius);
+  const combat = createCombat(scene, enemies, player.root.position, damageEnemy);
 
   const STICK_RADIUS = 52; // Knob travel; the visual base radius is 60px.
   const DEADZONE = 0.08;
@@ -326,7 +247,7 @@ function startGame(renderer) {
   }
 
   field.addEventListener('pointerdown', event => {
-    if (!running || event.pointerType !== 'touch' || joystickPointer !== null) return;
+    if (!running || dead || won || event.pointerType !== 'touch' || joystickPointer !== null) return;
     if (event.clientX > window.innerWidth * 0.65 || event.clientY < window.innerHeight * 0.15) return;
     event.preventDefault();
     joystickPointer = event.pointerId;
@@ -394,13 +315,28 @@ function startGame(renderer) {
   let facingAngle = Math.PI / 2;
   let slashCount = 0;
   let slashAge = SWING_TIME;
-  let slashTimer = slashCooldown();
   let slashAngle = facingAngle;
-  let slashX = 0;
-  let slashZ = 0;
+  let currentSlash;
+  let pendingSlash;
+  let chargeTime = 0;
+  let charged = false;
+  const followupSlashes = [];
   let kills = 0;
   let enemyCount = 0;
-  let spawnTimer = SPAWN_INTERVAL;
+  let enemyId = 0;
+  let time = 0;
+  let timeScale = 1;
+  let nextSpawn = CONFIG.spawnInterval;
+  let nextElite = CONFIG.eliteFirst;
+  let bossSpawned = false;
+  let boss = null;
+  let eliteTokens = 0;
+  const maxHp = CONFIG.playerHp;
+  let hp = maxHp;
+  let invincible = false;
+  let hurtCooldown = 0;
+  let dead = false;
+  let won = false;
   let hitstop = 0;
   let shake = 0;
   let touchFlash = 0;
@@ -468,52 +404,199 @@ function startGame(renderer) {
     posePlayer(player, heroPoseState);
   }
 
-  function spawnEnemy() {
-    const enemy = enemies.find(candidate => candidate.hp <= 0);
-    if (!enemy) return;
+  function recompute(id) {
+    stats[id] = weaponStats(weapons[id], passives.has(CONFIG.weapons[id].passive));
+  }
+
+  function refreshProgress() {
+    hud.progress(eliteTokens);
+    hud.showChoice(!dead && !won && eliteTokens > 0
+      ? Object.keys(weapons).find(id => canEvolve(id)) : null);
+  }
+
+  function grantWeapon(id, announce = true) {
+    if (!Object.hasOwn(weapons, id) || weapons[id].owned) return false;
+    const seed = id === 'blade' ? affixSeed : JSON.stringify([affixSeed, id]);
+    const roll = rollAffixes(seededRandom(seed), {}, id);
+    Object.assign(weapons[id], roll, { owned: true });
+    recompute(id);
+    weapons[id].timer = id === 'blade' ? stats[id].interval : 0;
+    if (announce) hud.toast(`獲得 ${CONFIG.weapons[id].name} — ${roll.rarity} · ${roll.affixes.map(a => formatAffix(a)).join('・')}`);
+    refreshProgress();
+    return true;
+  }
+
+  function grantPassive(passive) {
+    const id = Object.keys(weapons).find(id => CONFIG.weapons[id].passive === passive);
+    if (!id || passives.has(passive)) return false;
+    passives.add(passive);
+    if (weapons[id].owned) recompute(id);
+    hud.toast(`獲得 ${CONFIG.weapons[id].passiveName}`);
+    refreshProgress();
+    return true;
+  }
+
+  function levelChanged(weapon) {
+    const spec = CONFIG.weapons[weapon.id];
+    recompute(weapon.id);
+    hud.toast(`${spec.name} Lv${weapon.level}`);
+    if (weapon.level >= CONFIG.passiveLevel) grantPassive(spec.passive);
+  }
+
+  function canEvolve(id) {
+    const weapon = weapons[id];
+    return weapon.owned && !weapon.evolution && weapon.level === CONFIG.maxLevel
+      && passives.has(CONFIG.weapons[id].passive);
+  }
+
+  function evolve(id, route, bypass) {
+    if (!Object.hasOwn(weapons, id) || !['A', 'B'].includes(route) || dead || won) return false;
+    const weapon = weapons[id];
+    if (!weapon.owned || weapon.evolution || (!bypass && (!canEvolve(id) || eliteTokens < 1))) return false;
+    if (eliteTokens > 0) eliteTokens--;
+    weapon.evolution = route;
+    recompute(id);
+    hud.toast(`進化 · ${CONFIG.weapons[id].routes[route]}`);
+    refreshProgress();
+    return true;
+  }
+
+  function recordKills(count, type, id = 'blade') {
+    kills += count;
+    weaponKills[id] += count;
+    killsOutput.value = String(kills);
+    if (type === 'elite') eliteTokens += count;
+    const weapon = weapons[id];
+    if (addXp(weapon, CONFIG.xp[type] * count)) levelChanged(weapon);
+    for (const [slot, spec] of Object.entries(CONFIG.weapons)) {
+      if (kills >= spec.unlock) grantWeapon(slot);
+    }
+    refreshProgress();
+  }
+
+  function publicWeapon(id) {
+    const weapon = weapons[id];
+    const { owned, rarity, level, xp, totalXp, evolution } = weapon;
+    const affixes = resolveAffixes(weapon, evolution, passives.has(CONFIG.weapons[id].passive))
+      .map(({ id, name, kind, points, value, label, effect }) => ({ id, name, kind, points, value, label, effect }));
+    const { affixDamage, ...values } = stats[id] ?? {};
+    return {
+      id, owned, level, xp, totalXp, rarity, affixes, evolution,
+      threshold: level === CONFIG.maxLevel ? null : CONFIG.threshold(level),
+      maxLevel: CONFIG.maxLevel,
+      damageMultiplier: damageMultiplier(level),
+      affixDamageMul: affixDamage?.(0),
+      effectiveDamage: affixDamage ? values.damage * affixDamage(0) : undefined,
+      effects: id === 'blade' ? {
+        arcMul: 1 + (affixes.find(a => a.id === 'wide' && !a.effect)?.value ?? 0),
+        lengthMul: 1 + (affixes.find(a => (a.effect ?? a.id) === 'reach')?.value ?? 0),
+        centerMul: 1 + (values.center ?? 0),
+        damageMul: affixDamage?.(0),
+        intervalDiv: 1 + (affixes.find(a => a.id === 'tempo')?.value ?? 0),
+      } : values,
+      stats: values,
+    };
+  }
+
+  const getWeapons = () => Object.fromEntries(Object.keys(weapons).map(id => [id, publicWeapon(id)]));
+  function getProgress() {
+    const slots = getWeapons();
+    return { ...slots.blade, ...slots };
+  }
+
+  function spawnEnemy(type, x, z) {
+    if (!Object.hasOwn(CONFIG.enemies, type) || dead || won || (type === 'boss' && bossSpawned)) return null;
+    const spec = CONFIG.enemies[type];
+    let enemy = enemies.find(candidate => candidate.hp <= 0);
+    const reused = !enemy && enemies.length >= CONFIG.maxEnemies;
+    // Reserve timed encounters even when the pool is full of regular enemies.
+    if (reused && (type === 'elite' || type === 'boss')) {
+      enemy = enemies.find(candidate => candidate.type !== 'elite' && candidate.type !== 'boss');
+      if (!enemy && type === 'boss') enemy = enemies.find(candidate => candidate.type === 'elite');
+    }
+    if (!enemy) {
+      if (reused) return null;
+      enemy = createEnemy();
+      enemy.normalMaterials = enemy.materials;
+      enemies.push(enemy);
+      scene.add(enemy.root);
+    }
     const angle = spawnRandom() * TURN;
     const radius = viewRadius + Math.hypot(position.x - follow.x, position.z - follow.z) + 2 + spawnRandom() * 2.3;
-    const x = Math.sin(angle) * radius;
-    const z = Math.cos(angle) * radius;
-    enemy.root.position.set(position.x + x, 0, position.z + z);
-    enemy.root.rotation.y = Math.atan2(-x, -z);
+    const offsetX = Math.sin(angle) * radius;
+    const offsetZ = Math.cos(angle) * radius;
+    enemy.root.position.set(x ?? position.x + offsetX, 0, z ?? position.z + offsetZ);
+    enemy.root.rotation.y = Math.atan2(position.x - enemy.root.position.x, position.z - enemy.root.position.z);
     enemy.root.visible = true;
-    const phase = spawnRandom();
-    const type = ENEMY_TYPES.find(candidate => phase < candidate.phaseMax);
-    enemy.type = type.id;
-    enemy.hp = type.hp;
-    enemy.root.scale.setScalar(type.scale);
-    enemy.flash = 0;
-    enemy.vx = enemy.vz = 0;
-    // Remap the variant's phase bucket without advancing the spawn RNG again.
-    enemy.phase = (phase - type.phaseMin) / (type.phaseMax - type.phaseMin) * TURN;
-    enemy.speed = (1.63 + spawnRandom() * 0.64) * type.speedMul;
+    if (spec.tint && !enemyMaterials.has(type)) {
+      const ink = new THREE.MeshBasicMaterial({ color: spec.tint });
+      const trim = new THREE.MeshBasicMaterial({ color: spec.tint });
+      trim.color.multiplyScalar(0.58);
+      enemyMaterials.set(type, enemy.normalMaterials.map((material, i) =>
+        i === 0 || i === 5 || i === 7 ? ink : i === 1 || i === 4 ? trim : material));
+    }
+    enemy.materials = enemyMaterials.get(type) ?? enemy.normalMaterials;
+    const baseSpeed = (1.63 + spawnRandom() * 0.64) * spec.speed;
+    Object.assign(enemy, { id: ++enemyId, type, hp: spec.hp, maxHp: spec.hp, flash: 0,
+      vx: 0, vz: 0, phase: spawnRandom() * TURN, baseSpeed, speed: baseSpeed, rawSlow: 0, slow: 0 });
+    enemy.root.scale.setScalar(spec.scale);
     setEnemyFlash(enemy, false);
-    enemyCount++;
+    if (!reused) enemyCount++;
+    if (type === 'boss') {
+      boss = enemy;
+      bossSpawned = true;
+      hud.vitals(hp, maxHp, time, boss);
+    }
+    return enemy.id;
+  }
+
+  function endRun(victory) {
+    won = victory;
+    dead = !victory;
+    resetInput();
+    velocity.set(0, 0, 0);
+    hud.end(victory, time, kills);
+  }
+
+  function setHp(value) {
+    if (!Number.isFinite(value) || dead || won) return hp;
+    hp = THREE.MathUtils.clamp(value, 0, maxHp);
+    if (hp === 0) endRun(false);
+    hud.vitals(hp, maxHp, time, boss);
+    return hp;
   }
 
   function moveEnemies(dt) {
     const drag = Math.exp(-7.8 * dt);
+    hurtCooldown = Math.max(0, hurtCooldown - dt);
+    const caps = CONFIG.caps;
     for (const enemy of enemies) {
       if (enemy.hp <= 0) continue;
+      enemy.slow = enemy.type === 'elite' ? Math.min(caps.eliteSlow, enemy.rawSlow / 2)
+        : Math.min(enemy.rawSlow, enemy.type === 'boss' ? caps.bossSlow : caps.slow);
+      enemy.speed = enemy.baseSpeed * (1 - enemy.slow);
       const at = enemy.root.position;
       const x = position.x - at.x;
       const z = position.z - at.z;
       const distance = Math.hypot(x, z);
-      if (distance > 0.7) {
-        const stride = Math.min(distance - 0.7, enemy.speed * dt) / distance;
+      const contact = 0.7 + (enemy.root.scale.x - 1) * 0.28;
+      if (distance > contact) {
+        const stride = Math.min(distance - contact, enemy.speed * dt) / distance;
         at.x += x * stride;
         at.z += z * stride;
         const aim = Math.atan2(x, z);
         enemy.root.rotation.y += angleDelta(enemy.root.rotation.y, aim) * (1 - Math.exp(-10 * dt));
-      } else {
-        touchFlash = 0.2;
+      } else if (!invincible && hurtCooldown === 0) {
+        touchFlash = 0.55;
+        hurtCooldown = CONFIG.iFrames;
+        setHp(hp - CONFIG.enemies[enemy.type].contact);
+        if (dead) return;
       }
       at.x += enemy.vx * dt;
       at.z += enemy.vz * dt;
       enemy.vx *= drag;
       enemy.vz *= drag;
-      enemy.phase += dt * (distance > 0.7 ? 9 : 2);
+      enemy.phase += dt * (distance > contact ? 9 * (1 - enemy.slow) : 2);
       const step = Math.sin(enemy.phase);
       enemy.body.position.y = 0.69 + Math.abs(step) * 0.04;
       for (const { arm, leg, side } of enemy.limbs) {
@@ -527,74 +610,163 @@ function startGame(renderer) {
     }
   }
 
-  function slashHits() {
-    const dx = Math.sin(slashAngle);
-    const dz = Math.cos(slashAngle);
-    const arc = halfArc();
+  function damageEnemy(enemy, damage, id, dx, dz) {
+    if (enemy.hp <= 0 || dead || won) return;
+    hits[id]++;
+    enemy.hp = Math.max(0, enemy.hp - damage);
+    const at = enemy.root.position;
+    const killed = enemy.hp === 0;
+    effects.hit(at.x, at.z, Math.round(damage), killed, dx, dz);
+    if (killed) {
+      enemy.root.visible = false;
+      enemyCount--;
+      recordKills(1, enemy.type, id);
+      if (enemy === boss) {
+        boss = null;
+        endRun(true);
+      }
+    } else {
+      if (id === 'blade') {
+        const push = 5.5 / enemy.root.scale.x ** 2;
+        enemy.vx = dx * push;
+        enemy.vz = dz * push;
+      }
+      enemy.flash = 0.1;
+      setEnemyFlash(enemy, true);
+    }
+  }
+
+  function slashHits({ x, z, angle, arc, radius, damage, stats, center }) {
+    const dx = Math.sin(angle);
+    const dz = Math.cos(angle);
     const minDot = Math.cos(arc);
     const centerDot = Math.cos(arc / 3);
-    const reach = radius();
     let connected = false;
     for (const enemy of enemies) {
       if (enemy.hp <= 0) continue;
       const at = enemy.root.position;
-      const x = at.x - slashX;
-      const z = at.z - slashZ;
-      const distance = Math.hypot(x, z);
-      const dot = x * dx + z * dz;
-      if (distance > reach || dot < distance * minDot) continue;
-
+      const ox = at.x - x;
+      const oz = at.z - z;
+      const distance = Math.hypot(ox, oz);
+      const dot = ox * dx + oz * dz;
+      if (distance > radius || dot < distance * minDot) continue;
       connected = true;
-      const damage = effectiveDamage() * (dot >= distance * centerDot ? modifiers.centerMul : 1);
-      enemy.hp -= damage;
-      const killed = enemy.hp <= 0;
-      effects.hit(at.x, at.z, Math.round(damage), killed, dx, dz);
-      if (killed) {
-        enemy.root.visible = false;
-        enemyCount--;
-        recordKills(1, enemy.type);
-      } else {
-        enemy.vx = dx * 5.5;
-        enemy.vz = dz * 5.5;
-        enemy.flash = 0.1;
-        setEnemyFlash(enemy, true);
-      }
+      damageEnemy(enemy, damage * stats.affixDamage(dot >= distance * centerDot ? center : 0), 'blade', dx, dz);
     }
     if (connected) {
-      hitstop = 0.05;
+      hitstop = 0.035;
       shake = 0.17;
     }
   }
 
-  function simulate(dt) {
-    movePlayer(dt);
-    if (spawnEnabled) {
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) {
-        spawnTimer += SPAWN_INTERVAL;
-        spawnEnemy();
+  let visualArc;
+  let visualRadius;
+  function showSlash(slash) {
+    if (visualArc !== slash.arc || visualRadius !== slash.radius) {
+      effects.setSlashShape(slash.arc, slash.radius);
+      visualArc = slash.arc;
+      visualRadius = slash.radius;
+    }
+    effects.startSlash(slash.x, slash.z, slash.angle);
+  }
+
+  function beginSlash() {
+    const { stats, route, angle } = pendingSlash;
+    const c = CONFIG.combat;
+    pendingSlash = null;
+    slashAge = 0;
+    slashAngle = angle;
+    slashCount++;
+    const damage = stats.damage * (charged ? c.empowered : 1);
+    charged = false;
+    chargeTime = 0;
+    currentSlash = { x: position.x, z: position.z, angle, stats, arc: stats.arc,
+      radius: stats.radius, center: stats.center, damage: damage * (route === 'B' ? c.bladeB.frontDamage : 1) };
+    if (route === 'B') {
+      followupSlashes.push({ ...currentSlash, angle: angle + Math.PI, arc: stats.backArc, radius: stats.backRadius,
+        center: 0, damage: damage * c.bladeB.backDamage, at: time + SWING_TIME * 0.54 + c.bladeB.gap });
+    } else if (!route && slashCount % 4 === 0) {
+      for (let i = 1; i <= stats.echoes; i++) {
+        followupSlashes.push({ ...currentSlash, damage: damage * c.echoDamage,
+          at: time + SWING_TIME * 0.54 + c.echoInterval * i });
       }
     }
-    touchFlash = Math.max(0, touchFlash - dt * 0.78);
-    moveEnemies(dt);
-    slashTimer -= dt;
+    showSlash(currentSlash);
+  }
+
+  function stepWeapons(dt) {
+    const blade = weapons.blade;
+    if (passives.has('tiaoxi') && !charged) {
+      chargeTime = velocity.lengthSq() === 0 ? chargeTime + dt : 0;
+      charged = chargeTime >= CONFIG.combat.charge;
+    }
     if (slashAge < SWING_TIME) {
       const before = slashAge;
       slashAge = Math.min(SWING_TIME, slashAge + dt);
-      if (before < SWING_TIME * 0.54 && slashAge >= SWING_TIME * 0.54) slashHits();
+      if (before < SWING_TIME * 0.54 && slashAge >= SWING_TIME * 0.54) slashHits(currentSlash);
     }
-    if (slashTimer <= 0) {
-      slashTimer += slashCooldown();
-      slashAge = 0;
-      slashAngle = Math.atan2(lastMoveDir.x, lastMoveDir.z);
-      slashX = position.x;
-      slashZ = position.z;
-      slashCount++;
-      effects.startSlash(slashX, slashZ, slashAngle);
+    while (followupSlashes.length && followupSlashes[0].at <= time && !won) {
+      const slash = followupSlashes.shift();
+      showSlash(slash);
+      slashHits(slash);
     }
-    updateHeroPose();
-    effects.step(dt, swingProgress(slashAge / SWING_TIME));
+    if (won) return;
+    blade.timer -= dt;
+    if (blade.timer <= 0) {
+      blade.timer += stats.blade.interval;
+      pendingSlash = { stats: stats.blade, route: blade.evolution, angle: Math.atan2(lastMoveDir.x, lastMoveDir.z),
+        at: time + (blade.evolution === 'A' ? CONFIG.combat.bladeA.windup : 0) };
+    }
+    if (pendingSlash?.at <= time) beginSlash();
+    const dart = weapons.dart;
+    if (dart.owned && (dart.timer -= dt) <= 0) {
+      dart.timer = combat.fireDarts(stats.dart, dart.evolution) ? stats.dart.interval : 0;
+    }
+    const talisman = weapons.talisman;
+    if (talisman.owned && (talisman.timer -= dt) <= 0) {
+      talisman.timer = stats.talisman.interval;
+      combat.placeArray(stats.talisman, talisman.evolution);
+    }
   }
+
+  function updateSpawns(includeRegular) {
+    if (!spawnEnabled) return;
+    if (!bossSpawned && time >= CONFIG.bossTime) spawnEnemy('boss');
+    if (time >= nextElite) {
+      const due = 1 + Math.floor((time - nextElite) / CONFIG.eliteInterval);
+      nextElite += due * CONFIG.eliteInterval;
+      for (let i = 0; i < Math.min(due, CONFIG.maxEnemies); i++) {
+        if (spawnEnemy('elite') === null) break;
+      }
+    }
+    if (time < nextSpawn) return;
+    const escalation = Math.min(1, time / CONFIG.bossTime);
+    if (includeRegular && enemyCount < CONFIG.maxEnemies) {
+      const choice = spawnRandom();
+      const tough = 0.15 + escalation * 0.23;
+      const fast = 0.15 + escalation * 0.19;
+      spawnEnemy(choice < tough ? 'tough' : choice < tough + fast ? 'fast' : 'zako');
+    }
+    nextSpawn = time + THREE.MathUtils.lerp(CONFIG.spawnInterval, CONFIG.minSpawnInterval, escalation);
+  }
+
+  function simulate(dt) {
+    time += dt;
+    movePlayer(dt);
+    updateSpawns(true);
+    touchFlash = Math.max(0, touchFlash - dt * 0.78);
+    for (const enemy of enemies) enemy.rawSlow = 0;
+    combat.stepArrays(dt);
+    if (won) return;
+    moveEnemies(dt);
+    if (dead) return;
+    combat.stepDarts(dt);
+    if (!won) stepWeapons(dt);
+    updateHeroPose();
+  }
+
+  grantWeapon('blade', false);
+  hud.vitals(hp, maxHp, time, boss);
 
   function draw(dt, simulationDt) {
     follow.lerp(position, 1 - Math.exp(-5.5 * simulationDt));
@@ -622,8 +794,15 @@ function startGame(renderer) {
     const dt = Math.min(elapsed, 0.05);
     const stopped = Math.min(hitstop, dt);
     hitstop -= stopped;
-    const simulationDt = dt - stopped;
-    if (simulationDt > 0) simulate(simulationDt);
+    const simulationDt = (dt - stopped) * timeScale;
+    let remaining = simulationDt;
+    while (remaining > 0 && !dead && !won) {
+      const step = Math.min(remaining, 1 / 60);
+      simulate(step);
+      remaining -= step;
+    }
+    effects.step(dt, swingProgress(slashAge / SWING_TIME));
+    hud.vitals(hp, maxHp, time, boss);
     draw(dt, simulationDt);
 
     fpsTime += elapsed;
@@ -647,13 +826,64 @@ function startGame(renderer) {
       return getProgress();
     },
     rerollForTest(seed = affixSeed, forced) {
-      const previousCooldown = slashCooldown();
-      roll = rollAffixes(seededRandom(seed), forced);
-      modifiers = resolveEffects(roll.affixes);
-      slashTimer *= slashCooldown() / previousCooldown;
-      effects.setSlashShape(halfArc(), radius());
-      updateAffixHud();
+      const previousCooldown = stats.blade.interval;
+      Object.assign(weapons.blade, rollAffixes(seededRandom(seed), forced));
+      recompute('blade');
+      weapons.blade.timer *= stats.blade.interval / previousCooldown;
+      refreshProgress();
       return getProgress();
+    },
+    grantWeapon,
+    grantPassive,
+    setLevel(id, level) {
+      if (!Object.hasOwn(weapons, id) || !Number.isInteger(level) || level < 1 || level > CONFIG.maxLevel) return false;
+      grantWeapon(id);
+      Object.assign(weapons[id], { level, xp: 0 });
+      levelChanged(weapons[id]);
+      refreshProgress();
+      return true;
+    },
+    forceElite: () => spawnEnemy('elite', position.x + 4, position.z - 1),
+    forceBoss: () => spawnEnemy('boss', position.x + 4, position.z + 2),
+    grantEliteToken(count = 1) {
+      if (!Number.isSafeInteger(count) || count < 0) return false;
+      eliteTokens += count;
+      refreshProgress();
+      return eliteTokens;
+    },
+    chooseEvolution: (id, route) => evolve(id, route, true),
+    setTimeScale(value) {
+      if (!Number.isFinite(value) || value < 0 || value > 20) return false;
+      timeScale = value;
+      return true;
+    },
+    skipTime(seconds) {
+      if (!Number.isFinite(time + seconds) || !Number.isFinite(seconds) || seconds < 0 || dead || won) return false;
+      // Preserve combat lifetimes while moving the encounter schedule forward.
+      for (const slash of followupSlashes) slash.at += seconds;
+      if (pendingSlash) pendingSlash.at += seconds;
+      time += seconds;
+      updateSpawns(false);
+      hud.vitals(hp, maxHp, time, boss);
+      return time;
+    },
+    getEnemies: () => enemies.filter(enemy => enemy.hp > 0).map(enemy => {
+      const { id, type, hp, maxHp, speed, baseSpeed, slow } = enemy;
+      const { x, z } = enemy.root.position;
+      return { id, type, hp, maxHp, speed, baseSpeed, slow, x, z };
+    }),
+    getArrays: combat.getArrays,
+    getStats: () => ({ hits: { ...hits }, kills: { ...weaponKills } }),
+    setInvincible(value) { invincible = Boolean(value); },
+    spawnEnemy,
+    setHp,
+    killAll(type) {
+      for (const enemy of enemies) {
+        if (enemy.hp > 0 && enemy !== boss && (!type || type === enemy.type)) {
+          damageEnemy(enemy, enemy.hp, 'blade', 0, 0);
+        }
+      }
+      if (boss && (!type || type === 'boss')) damageEnemy(boss, boss.hp, 'blade', 0, 0);
     },
     // Pose-only override: simulation, facing, cooldown and damage keep running.
     previewPose(mode, t = 0) {
@@ -709,7 +939,7 @@ function startGame(renderer) {
         speed: velocity.length(),
         facingAngle,
         lastMoveDir: { x: lastMoveDir.x, y: lastMoveDir.y, z: lastMoveDir.z },
-        kills,
+        kills, hp, maxHp, dead, won, time, eliteTokens, passives: [...passives], weapons: getWeapons(),
         enemyCount,
         slashCount,
         slashing: slashAge < SWING_TIME,
