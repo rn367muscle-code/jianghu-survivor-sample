@@ -270,3 +270,66 @@ export function setEnemyFlash(enemy, enabled) {
     enemy.parts[i].material = enabled ? flashMaterial : enemy.materials[i];
   }
 }
+
+// Bake the common bandit's silhouette once. Vertex colors retain the robe,
+// trim and face in one draw call, and the flash attribute overrides all colors.
+export function createEnemyBatch(scene, capacity) {
+  const template = createEnemy();
+  template.root.updateMatrixWorld(true);
+  const positions = [];
+  const colors = [];
+  const point = new THREE.Vector3();
+  for (const part of template.parts) {
+    const { index, attributes } = part.geometry;
+    const color = part.material.color;
+    for (let i = 0; i < index.count; i++) {
+      const vertex = index.getX(i);
+      point.fromBufferAttribute(attributes.position, vertex).applyMatrix4(part.matrixWorld);
+      positions.push(point.x, point.y, point.z);
+      // Bake inexpensive face shading into the regular crowd.
+      const light = 1.18 + attributes.normal.getY(vertex) * 0.32
+        - attributes.normal.getX(vertex) * 0.12 + attributes.normal.getZ(vertex) * 0.1;
+      colors.push(color.r * light, color.g * light, color.b * light);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const flash = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('hitFlash', flash);
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute float hitFlash;\n' + shader.vertexShader.replace(
+      '#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = mix(vColor.rgb, vec3(1.0), hitFlash);');
+  };
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.count = 0;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+
+  const transform = new THREE.Matrix4();
+  return function drawEnemies(enemies, cameraX, cameraZ, halfWidth, halfDepth) {
+    let count = 0;
+    for (const enemy of enemies) {
+      if (enemy.hp <= 0 || enemy.special) continue;
+      const { position, rotation, scale } = enemy.root;
+      if (Math.abs(position.x - cameraX) > halfWidth || Math.abs(position.z - cameraZ) > halfDepth) continue;
+      const cos = Math.cos(rotation.y) * scale.x;
+      const sin = Math.sin(rotation.y) * scale.x;
+      const bob = Math.abs(Math.sin(enemy.phase)) * 0.07;
+      transform.set(cos, 0, sin, position.x, 0, scale.x, 0, bob, -sin, 0, cos, position.z, 0, 0, 0, 1);
+      mesh.setMatrixAt(count, transform);
+      flash.setX(count++, Number(enemy.flash > 0));
+    }
+    mesh.count = count;
+    if (count) {
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, count * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+      flash.clearUpdateRanges();
+      flash.addUpdateRange(0, count);
+      flash.needsUpdate = true;
+    }
+  };
+}

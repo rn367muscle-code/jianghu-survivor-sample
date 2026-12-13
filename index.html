@@ -45,7 +45,7 @@
     .rarity[data-rarity="精品"], .route { color: #f0ce83; }
     .weapon-xp { margin: 2px 0 0; }
     progress { accent-color: #85c4ab; }
-    .weapon-bar, #boss-bar { display: block; width: 100%; height: 6px; }
+    #run-xp-bar, #boss-bar { display: block; width: 100%; height: 6px; }
     #hp-bar { width: 50px; height: 7px; accent-color: #94cc93; }
     #boss-bar { flex: 1; min-width: 40px; accent-color: #e3a459; }
     .affixes { list-style: none; padding: 0; margin: 2px 0 0; overflow-wrap: anywhere; }
@@ -58,6 +58,24 @@
       min-height: 42px; background: #2c3935; border: 1px solid #a98d57; border-radius: 4px;
     }
     .choices small { display: block; font-size: 10px; }
+    #run-xp-bar { width: 52px; }
+    #level-up {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+        max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      background: #090f13cb;
+    }
+    #level-up > section {
+      box-sizing: border-box; width: min(100%, 350px); max-height: 100%; overflow: auto;
+      padding: 18px; border-radius: 10px; border: 1px solid #be9b62; background: #172427;
+    }
+    #level-up h2 { margin: 0 0 12px; color: #ffe2a0; font-size: 20px; }
+    #level-up button {
+      display: block; width: 100%; min-height: 68px; padding: 10px 12px; margin-top: 8px;
+      text-align: left; background: #283a37; border: 1px solid #8b7955; border-radius: 6px;
+    }
+    #level-up button:focus-visible { outline: 2px solid #ffdf90; outline-offset: 2px; }
+    #level-up small { display: block; color: #ddd8c9; margin-top: 3px; font-size: 13px; }
     #outcome { position: fixed; inset: 0; display: grid; place-items: center; background: #090f13bd; }
     #outcome > section { min-width: 180px; padding: 20px; text-align: center; }
     #outcome h2 { margin: 0; }
@@ -104,6 +122,7 @@
       text-shadow: 0 1px 4px #0a100f, 0 1px 1px #211007;
     }
     .damage.kill { color: #ff9a78; }
+    .damage.crit { color: #fff06a; font-size: 25px; }
   </style>
 </head>
 <body>
@@ -116,7 +135,8 @@
         <span>氣血 <progress id="hp-bar" aria-label="氣血"></progress> <output id="hp"></output></span>
         <span>時間 <output id="timer">0:00</output></span>
         <span>擊倒 <output id="kills">0</output></span>
-        <span>FPS <output id="fps">—</output></span>
+        <span hidden>FPS <output id="fps">—</output></span>
+        <span><output id="run-xp"></output> <progress id="run-xp-bar" aria-label="修為"></progress></span>
       </div>
       <div id="weapon-hud" class="weapon-hud"></div>
       <div class="hud-row"><span id="passives"></span><span>精英印記 <output id="elite-tokens">0</output></span></div>
@@ -130,6 +150,14 @@
     <div id="controls">
       <div id="joystick" aria-label="移動搖桿" hidden><div id="joystick-knob"></div></div>
       <footer><span id="controls-hint">WASD / 方向鍵 移動，斷水刀自動朝最後移動方向揮砍</span></footer>
+    </div>
+    <div id="level-up" role="dialog" aria-modal="true" aria-labelledby="level-up-title" hidden>
+      <section>
+        <h2 id="level-up-title"></h2>
+        <button type="button"><strong></strong><small></small></button>
+        <button type="button"><strong></strong><small></small></button>
+        <button type="button"><strong></strong><small></small></button>
+      </section>
     </div>
     <div id="outcome" role="dialog" aria-labelledby="outcome-title" hidden>
       <section><h2 id="outcome-title"></h2><p id="outcome-stats"></p><button id="restart" type="button">再來一局</button></section>

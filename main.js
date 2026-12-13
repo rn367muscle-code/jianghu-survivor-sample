@@ -1,15 +1,29 @@
 import * as THREE from 'three';
-import { createEnemy, createPlayer, posePlayer, setEnemyFlash } from './src/figures.js';
+import { createEnemy, createEnemyBatch, createPlayer, posePlayer, setEnemyFlash } from './src/figures.js';
 import { createEffects } from './src/effects.js';
-import { CONFIG, addXp, createProgress, damageMultiplier, formatAffix, resolveAffixes, rollAffixes, weaponStats } from './src/progression.js';
+import { CONFIG, bladeCharge, createProgress, damageMultiplier, dartPassiveSpeed, talismanPassiveDuration, formatAffix, resolveAffixes, rollAffixes, weaponStats } from './src/progression.js';
 import { createCombat } from './src/combat.js';
+import { createEnemyGrid } from './src/enemy-grid.js';
 import { createHud } from './src/hud.js';
 
 const SPEED = 5.2;
 const SWING_TIME = 0.18;
 const TURN = Math.PI * 2;
+const CRIT_CHANCE = 0.1;
+const CRIT_DAMAGE = 1.8;
+const HITSTOP = 0.05;
+const phases = { blade: 0.38, dart: 0.63, talisman: 0.91 };
+const windups = { blade: 0.15, dart: 0.14, talisman: 0.18 };
+const statLabels = {
+  damage: '傷害', interval: '攻擊間隔', arc: '扇角', radius: '範圍', echoes: '殘響',
+  count: '鏢數', hits: '每鏢命中', speed: '鏢速', spread: '散角', duration: '持續',
+  delay: '啟動延遲', tick: '傷害間隔',
+};
 
 const params = new URLSearchParams(location.search);
+const stressTarget = Math.min(1000, Math.max(0, Math.floor(Number(params.get('stress')) || 0)));
+const enemyCapacity = Math.max(CONFIG.maxEnemies, stressTarget);
+const lowDpr = params.get('lowdpr') === '1';
 const spawnEnabled = params.get('enemies') !== '0';
 const runSeed = params.get('seed') ?? String(Math.random());
 const affixSeed = JSON.stringify([runSeed, params.get('affixseed')]);
@@ -26,6 +40,8 @@ function seededRandom(seedText) {
 }
 
 const spawnRandom = seededRandom(runSeed);
+const critRandom = seededRandom(JSON.stringify([runSeed, 'crit']));
+const choiceRandom = seededRandom(JSON.stringify([runSeed, 'choices']));
 
 function showWebGLFallback() {
   document.querySelector('#game').hidden = true;
@@ -35,14 +51,14 @@ function showWebGLFallback() {
 function createRenderer() {
   try {
     const canvas = document.createElement('canvas');
-    const context = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    const context = canvas.getContext('webgl2', { antialias: !stressTarget && !lowDpr, alpha: false });
     if (!context) return null;
 
     // The renderer reports construction failures before throwing. The fallback handles them here.
     const previousConsole = THREE.getConsoleFunction();
     THREE.setConsoleFunction(() => {});
     try {
-      return new THREE.WebGLRenderer({ canvas, context, antialias: true });
+      return new THREE.WebGLRenderer({ canvas, context, antialias: !stressTarget && !lowDpr });
     } finally {
       THREE.setConsoleFunction(previousConsole);
     }
@@ -135,29 +151,38 @@ function startGame(renderer) {
   player.root.rotation.y = Math.PI / 2;
   scene.add(player.root);
   const enemies = [];
+  const freeEnemies = [];
+  const grid = createEnemyGrid(enemies, enemyCapacity);
+  const drawEnemies = createEnemyBatch(scene, enemyCapacity);
+  fpsOutput.parentElement.hidden = !stressTarget;
   const enemyMaterials = new Map();
   const weapons = Object.fromEntries(Object.keys(CONFIG.weapons).map(id => [id, {
     id, ...createProgress(), owned: false, rarity: null, affixes: [], evolution: null, timer: 0,
   }]));
-  const passives = new Set();
+  const weaponIds = Object.keys(weapons);
+  for (const id of weaponIds) weapons[id].cadenceRandom = seededRandom(JSON.stringify([runSeed, id, 'cadence']));
+  const passives = new Map();
+  const run = createProgress();
+  let pendingLevels = 0;
+  let levelChoices = [];
+  let presentedLevels = 0;
+  let autoPick = Boolean(stressTarget);
+  let progressDirty = true;
   const hits = { blade: 0, dart: 0, talisman: 0 };
   const weaponKills = { ...hits };
   const stats = {};
-  const hud = createHud(weapons, passives, (id, route) => evolve(id, route, false));
+  const hud = createHud(weapons, passives, (id, route) => evolve(id, route, false), chooseLevelUp);
   const effects = createEffects(scene, document.querySelector('#numbers'), CONFIG.weapons.blade.base.arc, CONFIG.weapons.blade.base.radius);
-  const combat = createCombat(scene, enemies, player.root.position, damageEnemy);
+  const combat = createCombat(scene, enemies, grid, player.root.position, damageEnemy);
 
   const STICK_RADIUS = 52; // Knob travel; the visual base radius is 60px.
   const DEADZONE = 0.08;
-  const CURVE = 1.3;
-  const TAU_ACCEL = 0.04;
-  const TAU_DECEL = 0.035;
-  const TURN_RATE = 16;
+  const CURVE = 0.8;
 
   const keys = new Set();
   const moveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']);
   window.addEventListener('keydown', event => {
-    if (moveKeys.has(event.code)) {
+    if (moveKeys.has(event.code) && !levelChoices.length) {
       event.preventDefault();
       keys.add(event.code);
       if (!joystick.active) showTouchControls(false);
@@ -229,7 +254,7 @@ function startGame(renderer) {
     const d = travel / STICK_RADIUS;
     // Remap the live range so full speed arrives at 92% travel.
     const m = THREE.MathUtils.clamp((d - DEADZONE) / (0.92 - DEADZONE), 0, 1);
-    const out = d > DEADZONE ? 0.18 + 0.82 * Math.pow(m, CURVE) : 0;
+    const out = m ** CURVE;
     joystick.x = nx * out;
     joystick.y = ny * out;
   }
@@ -247,7 +272,7 @@ function startGame(renderer) {
   }
 
   field.addEventListener('pointerdown', event => {
-    if (!running || dead || won || event.pointerType !== 'touch' || joystickPointer !== null) return;
+    if (!running || dead || won || levelChoices.length || event.pointerType !== 'touch' || joystickPointer !== null) return;
     if (event.clientX > window.innerWidth * 0.65 || event.clientY < window.innerHeight * 0.15) return;
     event.preventDefault();
     joystickPointer = event.pointerId;
@@ -294,7 +319,7 @@ function startGame(renderer) {
     camera.top = halfHeight;
     camera.bottom = -halfHeight;
     camera.updateProjectionMatrix();
-    const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+    const pixelRatio = Math.min(lowDpr ? 1 : 1.5, window.devicePixelRatio || 1);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
     effects.resize(pixelRatio);
@@ -316,11 +341,13 @@ function startGame(renderer) {
   let slashCount = 0;
   let slashAge = SWING_TIME;
   let slashAngle = facingAngle;
-  let currentSlash;
-  let pendingSlash;
+  const currentSlash = {};
+  let combo = 0;
+  let nextHeavy = false;
   let chargeTime = 0;
   let charged = false;
-  const followupSlashes = [];
+  const followupSlashes = Array.from({ length: 6 }, () => ({}));
+  let followupCount = 0;
   let kills = 0;
   let enemyCount = 0;
   let enemyId = 0;
@@ -333,7 +360,7 @@ function startGame(renderer) {
   let eliteTokens = 0;
   const maxHp = CONFIG.playerHp;
   let hp = maxHp;
-  let invincible = false;
+  let invincible = Boolean(stressTarget);
   let hurtCooldown = 0;
   let dead = false;
   let won = false;
@@ -365,20 +392,16 @@ function startGame(renderer) {
     if (out > 0) {
       lastMoveDir.set(moveX, 0, moveZ * Math.SQRT2).normalize();
     }
-    const targetSpeed = SPEED * out * (slashAge < SWING_TIME ? 0.72 : 1);
+    const targetSpeed = SPEED * out;
     targetVelocity.copy(lastMoveDir).multiplyScalar(targetSpeed);
-    const tau = targetSpeed < velocity.length() ? TAU_DECEL : TAU_ACCEL;
-    velocity.lerp(targetVelocity, 1 - Math.exp(-dt / tau));
-    if (velocity.length() < 0.05) velocity.set(0, 0, 0);
+    const change = targetVelocity.distanceTo(velocity);
+    const transition = targetSpeed < velocity.length() ? 0.05 : 0.06;
+    if (change > 0) velocity.lerp(targetVelocity, Math.min(1, SPEED * dt / (transition * change)));
     const speedActual = velocity.length();
     position.addScaledVector(velocity, dt);
     walkPhase += dt * speedActual * (13 / SPEED);
     gait += (THREE.MathUtils.clamp(speedActual / SPEED * 1.4, 0, 1) - gait) * (1 - Math.exp(-16 * dt));
-    const direction = out > 0 && speedActual > 0 ? velocity : lastMoveDir;
-    const look = slashAge < SWING_TIME ? slashAngle : Math.atan2(direction.x, direction.z);
-    const turn = angleDelta(facingAngle, look) * (1 - Math.exp(-TURN_RATE * dt));
-    facingAngle += THREE.MathUtils.clamp(turn, -18 * dt, 18 * dt);
-    facingAngle = angleDelta(0, facingAngle);
+    facingAngle = Math.atan2(lastMoveDir.x, lastMoveDir.z);
     player.root.rotation.y = facingAngle;
   }
 
@@ -405,13 +428,19 @@ function startGame(renderer) {
   }
 
   function recompute(id) {
-    stats[id] = weaponStats(weapons[id], passives.has(CONFIG.weapons[id].passive));
+    stats[id] = weaponStats(weapons[id], passives.get(CONFIG.weapons[id].passive) ?? 0);
+  }
+
+  function runThreshold() {
+    return CONFIG.threshold(Math.min(run.level, CONFIG.maxLevel));
   }
 
   function refreshProgress() {
-    hud.progress(eliteTokens);
-    hud.showChoice(!dead && !won && eliteTokens > 0
-      ? Object.keys(weapons).find(id => canEvolve(id)) : null);
+    progressDirty = false;
+    killsOutput.value = String(kills);
+    hud.progress(eliteTokens, run, runThreshold());
+    hud.showChoice(!levelChoices.length && !dead && !won && eliteTokens > 0
+      ? weaponIds.find(canEvolve) : null);
   }
 
   function grantWeapon(id, announce = true) {
@@ -420,27 +449,103 @@ function startGame(renderer) {
     const roll = rollAffixes(seededRandom(seed), {}, id);
     Object.assign(weapons[id], roll, { owned: true });
     recompute(id);
-    weapons[id].timer = id === 'blade' ? stats[id].interval : 0;
+    weapons[id].timer = phases[id] + weapons[id].cadenceRandom() * 0.08;
     if (announce) hud.toast(`獲得 ${CONFIG.weapons[id].name} — ${roll.rarity} · ${roll.affixes.map(a => formatAffix(a)).join('・')}`);
-    refreshProgress();
+    progressDirty = true;
     return true;
   }
 
-  function grantPassive(passive) {
-    const id = Object.keys(weapons).find(id => CONFIG.weapons[id].passive === passive);
-    if (!id || passives.has(passive)) return false;
-    passives.add(passive);
+  function grantPassive(passive, upgrade = false) {
+    const id = weaponIds.find(id => CONFIG.weapons[id].passive === passive);
+    if (!id || (!upgrade && passives.has(passive))) return false;
+    const level = (passives.get(passive) ?? 0) + 1;
+    passives.set(passive, level);
     if (weapons[id].owned) recompute(id);
-    hud.toast(`獲得 ${CONFIG.weapons[id].passiveName}`);
-    refreshProgress();
+    hud.toast(`${CONFIG.weapons[id].passiveName} Lv${level}`);
+    progressDirty = true;
     return true;
   }
 
-  function levelChanged(weapon) {
-    const spec = CONFIG.weapons[weapon.id];
-    recompute(weapon.id);
-    hud.toast(`${spec.name} Lv${weapon.level}`);
-    if (weapon.level >= CONFIG.passiveLevel) grantPassive(spec.passive);
+  function upgradeChoice(id, spec) {
+    const weapon = weapons[id];
+    const level = weapon.level + 1;
+    const next = weaponStats({ ...weapon, level }, passives.get(spec.passive) ?? 0);
+    const changes = [];
+    for (const [key, label] of Object.entries(statLabels)) {
+      if (next[key] === undefined || next[key] === stats[id][key]) continue;
+      const delta = (next[key] - stats[id][key]) * (key === 'arc' || key === 'spread' ? 180 / Math.PI : 1);
+      const unit = ['interval', 'delay', 'tick', 'duration'].includes(key) ? '秒' : key === 'arc' || key === 'spread' ? '°' : '';
+      changes.push(`${label} ${delta > 0 ? '+' : ''}${Number(delta.toFixed(2))}${unit}`);
+    }
+    return { id, kind: 'upgrade', label: `${spec.name} Lv${level}`, detail: changes.join(' · ') };
+  }
+
+  function passiveChoice(id, spec) {
+    const level = (passives.get(spec.passive) ?? 0) + 1;
+    const detail = id === 'blade' ? `靜止 ${bladeCharge(level).toFixed(2)} 秒，強化下一刀`
+      : id === 'dart' ? (level === 1 ? '每鏢命中 +1（最多 4 名）' : `鏢速 +${Math.round(dartPassiveSpeed(level) * 100)}%`)
+      : `符陣持續 +${Number(talismanPassiveDuration(level).toFixed(2))} 秒`;
+    return { id: spec.passive, kind: 'passive', label: `${spec.passiveName} Lv${level}`, detail };
+  }
+
+  function drawChoices() {
+    const pool = [];
+    const newWeapons = [];
+    for (const id of weaponIds) {
+      const spec = CONFIG.weapons[id];
+      if (!weapons[id].owned) {
+        const detail = id === 'dart' ? '向最近敵人投擲穿透飛鏢' : '在腳下布置減速傷敵的符陣';
+        newWeapons.push({ id, kind: 'weapon', label: `新武器 · ${spec.name}`, detail });
+      } else if (weapons[id].level < CONFIG.maxLevel) {
+        pool.push(upgradeChoice(id, spec));
+      }
+      pool.push(passiveChoice(id, spec));
+    }
+    const guaranteed = presentedLevels < 2 && newWeapons.length
+      ? newWeapons.splice(Math.floor(choiceRandom() * newWeapons.length), 1) : [];
+    pool.push(...newWeapons);
+    while (guaranteed.length < 3) {
+      guaranteed.push(pool.splice(Math.floor(choiceRandom() * pool.length), 1)[0]);
+    }
+    return guaranteed;
+  }
+
+  function applyLevelChoice(index) {
+    const choice = levelChoices[index];
+    levelChoices = [];
+    presentedLevels++;
+    pendingLevels--;
+    if (choice.kind === 'weapon') grantWeapon(choice.id);
+    else if (choice.kind === 'passive') grantPassive(choice.id, true);
+    else {
+      const weapon = weapons[choice.id];
+      weapon.level++;
+      recompute(choice.id);
+      hud.toast(choice.label);
+    }
+  }
+
+  function presentLevels() {
+    if (dead || won) return;
+    for (let picks = 0; pendingLevels && picks < 32; picks++) {
+      if (!levelChoices.length) levelChoices = drawChoices();
+      if (!autoPick) {
+        resetInput();
+        velocity.set(0, 0, 0);
+        hud.showLevel(levelChoices, presentedLevels + 2);
+        break;
+      }
+      applyLevelChoice(0);
+    }
+    if (!levelChoices.length) hud.showLevel(levelChoices);
+    if (progressDirty) refreshProgress();
+  }
+
+  function chooseLevelUp(index) {
+    if (!Number.isInteger(index) || !levelChoices[index] || dead || won) return false;
+    applyLevelChoice(index);
+    presentLevels();
+    return true;
   }
 
   function canEvolve(id) {
@@ -464,20 +569,31 @@ function startGame(renderer) {
   function recordKills(count, type, id = 'blade') {
     kills += count;
     weaponKills[id] += count;
-    killsOutput.value = String(kills);
     if (type === 'elite') eliteTokens += count;
+    const amount = CONFIG.xp[type] * count;
     const weapon = weapons[id];
-    if (addXp(weapon, CONFIG.xp[type] * count)) levelChanged(weapon);
-    for (const [slot, spec] of Object.entries(CONFIG.weapons)) {
-      if (kills >= spec.unlock) grantWeapon(slot);
+    weapon.totalXp += amount;
+    weapon.xp += amount;
+    run.totalXp += amount;
+    run.xp += amount;
+    let threshold = runThreshold();
+    while (run.level < CONFIG.maxLevel && run.xp >= threshold) {
+      run.level++;
+      pendingLevels++;
+      run.xp -= threshold;
+      threshold = runThreshold();
     }
-    refreshProgress();
+    const extra = Math.floor(run.xp / threshold);
+    run.level += extra;
+    pendingLevels += extra;
+    run.xp -= extra * threshold;
+    progressDirty = true;
   }
 
   function publicWeapon(id) {
     const weapon = weapons[id];
     const { owned, rarity, level, xp, totalXp, evolution } = weapon;
-    const affixes = resolveAffixes(weapon, evolution, passives.has(CONFIG.weapons[id].passive))
+    const affixes = resolveAffixes(weapon, evolution, passives.get(CONFIG.weapons[id].passive) ?? 0)
       .map(({ id, name, kind, points, value, label, effect }) => ({ id, name, kind, points, value, label, effect }));
     const { affixDamage, ...values } = stats[id] ?? {};
     return {
@@ -501,46 +617,54 @@ function startGame(renderer) {
   const getWeapons = () => Object.fromEntries(Object.keys(weapons).map(id => [id, publicWeapon(id)]));
   function getProgress() {
     const slots = getWeapons();
-    return { ...slots.blade, ...slots };
+    return { ...slots.blade, ...run, threshold: runThreshold(), maxLevel: null, ...slots };
   }
 
   function spawnEnemy(type, x, z) {
     if (!Object.hasOwn(CONFIG.enemies, type) || dead || won || (type === 'boss' && bossSpawned)) return null;
     const spec = CONFIG.enemies[type];
-    let enemy = enemies.find(candidate => candidate.hp <= 0);
-    const reused = !enemy && enemies.length >= CONFIG.maxEnemies;
+    let enemy = freeEnemies.pop();
+    const special = type === 'elite' || type === 'boss';
+    const reused = !enemy && enemies.length >= enemyCapacity;
     // Reserve timed encounters even when the pool is full of regular enemies.
-    if (reused && (type === 'elite' || type === 'boss')) {
+    if (reused && special) {
       enemy = enemies.find(candidate => candidate.type !== 'elite' && candidate.type !== 'boss');
       if (!enemy && type === 'boss') enemy = enemies.find(candidate => candidate.type === 'elite');
     }
     if (!enemy) {
       if (reused) return null;
-      enemy = createEnemy();
-      enemy.normalMaterials = enemy.materials;
+      enemy = { root: { position: new THREE.Vector3(), rotation: { y: 0 }, scale: new THREE.Vector3() } };
       enemies.push(enemy);
-      scene.add(enemy.root);
     }
+    if (special && !enemy.figure) {
+      enemy.figure = createEnemy();
+      scene.add(enemy.figure.root);
+    }
+    if (enemy.figure) enemy.figure.root.visible = special;
+    enemy.special = special;
     const angle = spawnRandom() * TURN;
     const radius = viewRadius + Math.hypot(position.x - follow.x, position.z - follow.z) + 2 + spawnRandom() * 2.3;
     const offsetX = Math.sin(angle) * radius;
     const offsetZ = Math.cos(angle) * radius;
     enemy.root.position.set(x ?? position.x + offsetX, 0, z ?? position.z + offsetZ);
     enemy.root.rotation.y = Math.atan2(position.x - enemy.root.position.x, position.z - enemy.root.position.z);
-    enemy.root.visible = true;
-    if (spec.tint && !enemyMaterials.has(type)) {
-      const ink = new THREE.MeshBasicMaterial({ color: spec.tint });
-      const trim = new THREE.MeshBasicMaterial({ color: spec.tint });
-      trim.color.multiplyScalar(0.58);
-      enemyMaterials.set(type, enemy.normalMaterials.map((material, i) =>
-        i === 0 || i === 5 || i === 7 ? ink : i === 1 || i === 4 ? trim : material));
+    if (special) {
+      const figure = enemy.figure;
+      if (!enemyMaterials.has(type)) {
+        const ink = new THREE.MeshBasicMaterial({ color: spec.tint });
+        const trim = new THREE.MeshBasicMaterial({ color: spec.tint });
+        trim.color.multiplyScalar(0.58);
+        enemyMaterials.set(type, figure.materials.map((material, i) =>
+          i === 0 || i === 5 || i === 7 ? ink : i === 1 || i === 4 ? trim : material));
+      }
+      figure.materials = enemyMaterials.get(type);
+      setEnemyFlash(figure, false);
     }
-    enemy.materials = enemyMaterials.get(type) ?? enemy.normalMaterials;
     const baseSpeed = (1.63 + spawnRandom() * 0.64) * spec.speed;
     Object.assign(enemy, { id: ++enemyId, type, hp: spec.hp, maxHp: spec.hp, flash: 0,
       vx: 0, vz: 0, phase: spawnRandom() * TURN, baseSpeed, speed: baseSpeed, rawSlow: 0, slow: 0 });
     enemy.root.scale.setScalar(spec.scale);
-    setEnemyFlash(enemy, false);
+    grid.invalidate();
     if (!reused) enemyCount++;
     if (type === 'boss') {
       boss = enemy;
@@ -555,6 +679,9 @@ function startGame(renderer) {
     dead = !victory;
     resetInput();
     velocity.set(0, 0, 0);
+    levelChoices = [];
+    hud.showLevel(levelChoices);
+    refreshProgress();
     hud.end(victory, time, kills);
   }
 
@@ -566,8 +693,10 @@ function startGame(renderer) {
     return hp;
   }
 
+  const neighbors = [];
   function moveEnemies(dt) {
     const drag = Math.exp(-7.8 * dt);
+    const turn = 1 - Math.exp(-10 * dt);
     hurtCooldown = Math.max(0, hurtCooldown - dt);
     const caps = CONFIG.caps;
     for (const enemy of enemies) {
@@ -580,156 +709,209 @@ function startGame(renderer) {
       const z = position.z - at.z;
       const distance = Math.hypot(x, z);
       const contact = 0.7 + (enemy.root.scale.x - 1) * 0.28;
+      let stepX = enemy.vx * dt;
+      let stepZ = enemy.vz * dt;
       if (distance > contact) {
         const stride = Math.min(distance - contact, enemy.speed * dt) / distance;
-        at.x += x * stride;
-        at.z += z * stride;
+        stepX += x * stride;
+        stepZ += z * stride;
         const aim = Math.atan2(x, z);
-        enemy.root.rotation.y += angleDelta(enemy.root.rotation.y, aim) * (1 - Math.exp(-10 * dt));
+        enemy.root.rotation.y += angleDelta(enemy.root.rotation.y, aim) * turn;
       } else if (!invincible && hurtCooldown === 0) {
         touchFlash = 0.55;
         hurtCooldown = CONFIG.iFrames;
         setHp(hp - CONFIG.enemies[enemy.type].contact);
         if (dead) return;
       }
-      at.x += enemy.vx * dt;
-      at.z += enemy.vz * dt;
+      const reach = 0.95;
+      grid.query(at.x - reach, at.z - reach, at.x + reach, at.z + reach, neighbors, 12);
+      let pushX = 0;
+      let pushZ = 0;
+      for (const other of neighbors) {
+        if (enemy === other) continue;
+        const ox = at.x - other.root.position.x;
+        const oz = at.z - other.root.position.z;
+        const gap = Math.hypot(ox, oz);
+        const separation = 0.31 * (enemy.root.scale.x + other.root.scale.x);
+        if (gap >= separation) continue;
+        if (gap > 0.001) {
+          const force = (separation - gap) / gap;
+          pushX += ox * force;
+          pushZ += oz * force;
+        } else {
+          pushX += enemy.id < other.id ? -0.2 : 0.2;
+          pushZ += (enemy.id ^ other.id) & 1 ? 0.15 : -0.15;
+        }
+      }
+      enemy.nextX = at.x + stepX + THREE.MathUtils.clamp(pushX, -0.9, 0.9) * dt * 3;
+      enemy.nextZ = at.z + stepZ + THREE.MathUtils.clamp(pushZ, -0.9, 0.9) * dt * 3;
       enemy.vx *= drag;
       enemy.vz *= drag;
       enemy.phase += dt * (distance > contact ? 9 * (1 - enemy.slow) : 2);
-      const step = Math.sin(enemy.phase);
-      enemy.body.position.y = 0.69 + Math.abs(step) * 0.04;
-      for (const { arm, leg, side } of enemy.limbs) {
-        arm.rotation.x = -0.39 + side * step * 0.23;
-        leg.rotation.x = -side * step * 0.45;
-      }
-      if (enemy.flash > 0) {
-        enemy.flash -= dt;
-        if (enemy.flash <= 0) setEnemyFlash(enemy, false);
-      }
     }
+    for (const enemy of enemies) {
+      if (enemy.hp > 0) enemy.root.position.set(enemy.nextX, 0, enemy.nextZ);
+    }
+    grid.invalidate();
   }
 
-  function damageEnemy(enemy, damage, id, dx, dz) {
+  function damageEnemy(enemy, damage, id, dx, dz, heavy = false, debugKill = false) {
     if (enemy.hp <= 0 || dead || won) return;
     hits[id]++;
+    const crit = !debugKill && critRandom() < CRIT_CHANCE;
+    if (crit) damage *= CRIT_DAMAGE;
     enemy.hp = Math.max(0, enemy.hp - damage);
     const at = enemy.root.position;
     const killed = enemy.hp === 0;
-    effects.hit(at.x, at.z, Math.round(damage), killed, dx, dz);
+    effects.hit(at.x, at.z, Math.round(damage), killed, dx, dz, crit, enemy.root.scale.x);
+    if (heavy || (killed && enemy.special)) {
+      hitstop = HITSTOP;
+      shake = enemy.type === 'boss' && killed ? 0.21 : 0.16;
+    }
     if (killed) {
-      enemy.root.visible = false;
+      if (enemy.figure) enemy.figure.root.visible = false;
+      freeEnemies.push(enemy);
       enemyCount--;
       recordKills(1, enemy.type, id);
       if (enemy === boss) {
         boss = null;
         endRun(true);
       }
-    } else {
-      if (id === 'blade') {
-        const push = 5.5 / enemy.root.scale.x ** 2;
-        enemy.vx = dx * push;
-        enemy.vz = dz * push;
-      }
-      enemy.flash = 0.1;
-      setEnemyFlash(enemy, true);
+      return;
     }
+    if (dx === 0 && dz === 0) {
+      dx = at.x - position.x;
+      dz = at.z - position.z;
+      const distance = Math.hypot(dx, dz) || 1;
+      dx /= distance;
+      dz /= distance;
+    }
+    const resistance = enemy.type === 'boss' ? 0.08 : enemy.type === 'elite' ? 0.35 : 1;
+    const push = resistance * (heavy ? 6.4 : id === 'blade' ? 4 : 2.2);
+    enemy.vx += dx * push;
+    enemy.vz += dz * push;
+    enemy.flash = visualTime + 0.08;
+    if (enemy.special) setEnemyFlash(enemy.figure, true);
   }
 
-  function slashHits({ x, z, angle, arc, radius, damage, stats, center }) {
+  const slashTargets = [];
+  function slashHits({ x, z, angle, arc, radius, damage, stats, center, heavy }) {
     const dx = Math.sin(angle);
     const dz = Math.cos(angle);
     const minDot = Math.cos(arc);
     const centerDot = Math.cos(arc / 3);
-    let connected = false;
-    for (const enemy of enemies) {
-      if (enemy.hp <= 0) continue;
+    grid.query(x - radius, z - radius, x + radius, z + radius, slashTargets);
+    for (const enemy of slashTargets) {
       const at = enemy.root.position;
       const ox = at.x - x;
       const oz = at.z - z;
       const distance = Math.hypot(ox, oz);
       const dot = ox * dx + oz * dz;
       if (distance > radius || dot < distance * minDot) continue;
-      connected = true;
-      damageEnemy(enemy, damage * stats.affixDamage(dot >= distance * centerDot ? center : 0), 'blade', dx, dz);
-    }
-    if (connected) {
-      hitstop = 0.035;
-      shake = 0.17;
+      damageEnemy(enemy, damage * stats.affixDamage(dot >= distance * centerDot ? center : 0), 'blade', dx, dz, heavy);
     }
   }
 
-  let visualArc;
-  let visualRadius;
   function showSlash(slash) {
-    if (visualArc !== slash.arc || visualRadius !== slash.radius) {
-      effects.setSlashShape(slash.arc, slash.radius);
-      visualArc = slash.arc;
-      visualRadius = slash.radius;
-    }
+    effects.setSlashShape(slash.arc, slash.radius);
     effects.startSlash(slash.x, slash.z, slash.angle);
   }
 
+  function queueSlash(angle, arc, radius, damage, delay) {
+    if (followupCount === followupSlashes.length) return;
+    const slash = followupSlashes[followupCount++];
+    slash.x = currentSlash.x;
+    slash.z = currentSlash.z;
+    slash.angle = angle;
+    slash.stats = currentSlash.stats;
+    slash.arc = arc;
+    slash.radius = radius;
+    slash.damage = damage;
+    slash.center = 0;
+    slash.heavy = false;
+    slash.at = time + SWING_TIME * 0.54 + delay;
+  }
+
   function beginSlash() {
-    const { stats, route, angle } = pendingSlash;
+    const statsNow = stats.blade;
+    const route = weapons.blade.evolution;
     const c = CONFIG.combat;
-    pendingSlash = null;
+    const heavy = nextHeavy;
     slashAge = 0;
-    slashAngle = angle;
+    slashAngle = facingAngle;
     slashCount++;
-    const damage = stats.damage * (charged ? c.empowered : 1);
+    const damage = statsNow.damage * (charged ? c.empowered : 1) * (heavy ? 1.55 : 1);
     charged = false;
     chargeTime = 0;
-    currentSlash = { x: position.x, z: position.z, angle, stats, arc: stats.arc,
-      radius: stats.radius, center: stats.center, damage: damage * (route === 'B' ? c.bladeB.frontDamage : 1) };
+    currentSlash.x = position.x;
+    currentSlash.z = position.z;
+    currentSlash.angle = slashAngle;
+    currentSlash.stats = statsNow;
+    currentSlash.arc = statsNow.arc * (heavy ? 1.24 : 1);
+    currentSlash.radius = statsNow.radius * (heavy ? 1.12 : 1);
+    currentSlash.center = statsNow.center;
+    currentSlash.damage = damage * (route === 'B' ? c.bladeB.frontDamage : 1);
+    currentSlash.heavy = heavy;
     if (route === 'B') {
-      followupSlashes.push({ ...currentSlash, angle: angle + Math.PI, arc: stats.backArc, radius: stats.backRadius,
-        center: 0, damage: damage * c.bladeB.backDamage, at: time + SWING_TIME * 0.54 + c.bladeB.gap });
+      queueSlash(slashAngle + Math.PI, statsNow.backArc, statsNow.backRadius, damage * c.bladeB.backDamage, c.bladeB.gap);
     } else if (!route && slashCount % 4 === 0) {
-      for (let i = 1; i <= stats.echoes; i++) {
-        followupSlashes.push({ ...currentSlash, damage: damage * c.echoDamage,
-          at: time + SWING_TIME * 0.54 + c.echoInterval * i });
+      for (let i = 1; i <= statsNow.echoes; i++) {
+        queueSlash(slashAngle, currentSlash.arc, currentSlash.radius, damage * c.echoDamage, c.echoInterval * i);
       }
     }
     showSlash(currentSlash);
+  }
+
+  function jitter(weapon) {
+    return 0.92 + 0.16 * weapon.cadenceRandom();
   }
 
   function stepWeapons(dt) {
     const blade = weapons.blade;
     if (passives.has('tiaoxi') && !charged) {
       chargeTime = velocity.lengthSq() === 0 ? chargeTime + dt : 0;
-      charged = chargeTime >= CONFIG.combat.charge;
+      charged = chargeTime >= bladeCharge(passives.get('tiaoxi'));
     }
     if (slashAge < SWING_TIME) {
       const before = slashAge;
       slashAge = Math.min(SWING_TIME, slashAge + dt);
       if (before < SWING_TIME * 0.54 && slashAge >= SWING_TIME * 0.54) slashHits(currentSlash);
     }
-    while (followupSlashes.length && followupSlashes[0].at <= time && !won) {
-      const slash = followupSlashes.shift();
+    while (followupCount && followupSlashes[0].at <= time && !won) {
+      const slash = followupSlashes[0];
+      for (let i = 1; i < followupCount; i++) followupSlashes[i - 1] = followupSlashes[i];
+      followupSlashes[--followupCount] = slash;
       showSlash(slash);
       slashHits(slash);
     }
     if (won) return;
     blade.timer -= dt;
     if (blade.timer <= 0) {
-      blade.timer += stats.blade.interval;
-      pendingSlash = { stats: stats.blade, route: blade.evolution, angle: Math.atan2(lastMoveDir.x, lastMoveDir.z),
-        at: time + (blade.evolution === 'A' ? CONFIG.combat.bladeA.windup : 0) };
+      beginSlash();
+      combo = (combo + 1) % 3;
+      blade.timer += stats.blade.interval * (nextHeavy ? 1.28 : 0.82) * jitter(blade);
+      nextHeavy = combo === 2;
     }
-    if (pendingSlash?.at <= time) beginSlash();
     const dart = weapons.dart;
     if (dart.owned && (dart.timer -= dt) <= 0) {
-      dart.timer = combat.fireDarts(stats.dart, dart.evolution) ? stats.dart.interval : 0;
+      dart.timer = combat.fireDarts(stats.dart, dart.evolution) ? stats.dart.interval * jitter(dart) : windups.dart + 0.12;
     }
     const talisman = weapons.talisman;
     if (talisman.owned && (talisman.timer -= dt) <= 0) {
-      talisman.timer = stats.talisman.interval;
+      talisman.timer += stats.talisman.interval * jitter(talisman);
       combat.placeArray(stats.talisman, talisman.evolution);
     }
   }
 
   function updateSpawns(includeRegular) {
+    if (stressTarget) {
+      while (enemyCount < stressTarget) {
+        const angle = spawnRandom() * TURN;
+        const radius = 2 + Math.sqrt(spawnRandom()) * (5 + Math.sqrt(stressTarget) * 0.13);
+        if (spawnEnemy('zako', position.x + Math.cos(angle) * radius, position.z + Math.sin(angle) * radius) === null) break;
+      }
+      return;
+    }
     if (!spawnEnabled) return;
     if (!bossSpawned && time >= CONFIG.bossTime) spawnEnemy('boss');
     if (time >= nextElite) {
@@ -752,25 +934,24 @@ function startGame(renderer) {
 
   function simulate(dt) {
     time += dt;
-    movePlayer(dt);
     updateSpawns(true);
     touchFlash = Math.max(0, touchFlash - dt * 0.78);
     for (const enemy of enemies) enemy.rawSlow = 0;
     combat.stepArrays(dt);
-    if (won) return;
+    if (won || (!autoPick && pendingLevels)) return;
     moveEnemies(dt);
     if (dead) return;
     combat.stepDarts(dt);
-    if (!won) stepWeapons(dt);
-    updateHeroPose();
+    if (!won && (autoPick || !pendingLevels)) stepWeapons(dt);
   }
 
   grantWeapon('blade', false);
+  updateSpawns(false);
+  refreshProgress();
   hud.vitals(hp, maxHp, time, boss);
 
-  function draw(dt, simulationDt) {
-    follow.lerp(position, 1 - Math.exp(-5.5 * simulationDt));
-    visualTime += dt;
+  function draw(dt, movementDt) {
+    follow.lerp(position, 1 - Math.exp(-5.5 * movementDt));
     const strength = shake * shake * 5.4;
     const x = follow.x + Math.sin(visualTime * 121) * strength;
     const z = follow.z + Math.cos(visualTime * 143) * strength;
@@ -780,37 +961,82 @@ function startGame(renderer) {
     camera.updateMatrixWorld();
     ground.position.set(Math.round(follow.x / 4) * 4, 0, Math.round(follow.z / 4) * 4);
     vignette.style.opacity = touchFlash;
+    for (const enemy of enemies) {
+      if (enemy.hp <= 0) continue;
+      if (enemy.flash > 0 && enemy.flash <= visualTime) {
+        enemy.flash = 0;
+        if (enemy.special) setEnemyFlash(enemy.figure, false);
+      }
+      if (!enemy.special) continue;
+      const { root, body, limbs } = enemy.figure;
+      root.position.copy(enemy.root.position);
+      root.rotation.y = enemy.root.rotation.y;
+      root.scale.copy(enemy.root.scale);
+      const step = Math.sin(enemy.phase);
+      body.position.y = 0.69 + Math.abs(step) * 0.04;
+      for (const { arm, leg, side } of limbs) {
+        arm.rotation.x = -0.39 + side * step * 0.23;
+        leg.rotation.x = -side * step * 0.45;
+      }
+    }
+    drawEnemies(enemies, x, z, camera.right + 1, camera.top * Math.SQRT2 + 2);
+    const bladeWindup = weapons.blade.evolution === 'A' ? CONFIG.combat.bladeA.windup : nextHeavy ? windups.blade : 0;
+    effects.windup(0, position, weapons.blade.timer, bladeWindup, facingAngle);
+    effects.windup(1, position, weapons.dart.timer, weapons.dart.owned && enemyCount ? windups.dart : 0, facingAngle);
+    effects.windup(2, position, weapons.talisman.timer, weapons.talisman.owned ? windups.talisman : 0, facingAngle);
     effects.drawNumbers(camera, width, height);
     renderer.render(scene, camera);
   }
 
   let previousTime = performance.now();
-  let fpsTime = 0;
-  let frames = 0;
+  // Rolling frame durations. A fixed ring is ample even on 240Hz displays.
+  const frameTimes = new Float64Array(1024);
+  let frameStart = 0;
+  let frameCount = 0;
+  let frameSum = 0;
+  let frameMs = 0;
+  let nextFpsReadout = 0;
+  function getPerf() {
+    return { fps: frameSum > 0 ? frameCount / frameSum : 0, frameMs,
+      enemies: enemyCount, drawCalls: renderer.info.render.calls };
+  }
+
   function frame(now) {
     if (!running) return;
     const elapsed = Math.max(0, (now - previousTime) / 1000);
     previousTime = now;
-    const dt = Math.min(elapsed, 0.05);
-    const stopped = Math.min(hitstop, dt);
+    frameMs = elapsed * 1000;
+    const dt = Math.min(elapsed, 0.06);
+    visualTime += elapsed;
+    const paused = dead || won || levelChoices.length > 0;
+    const movementDt = paused ? 0 : dt * timeScale;
+    if (movementDt > 0) movePlayer(movementDt);
+    const stopped = paused ? 0 : Math.min(hitstop, dt);
     hitstop -= stopped;
-    const simulationDt = (dt - stopped) * timeScale;
-    let remaining = simulationDt;
-    while (remaining > 0 && !dead && !won) {
-      const step = Math.min(remaining, 1 / 60);
+    let remaining = paused ? 0 : (dt - stopped) * timeScale;
+    while (remaining > 1e-6 && !dead && !won && (autoPick || !pendingLevels)) {
+      const step = Math.min(remaining, 1 / 30);
       simulate(step);
       remaining -= step;
+      if (hitstop > 0) break;
     }
+    if (!dead && !won && ((pendingLevels && !levelChoices.length) || progressDirty)) presentLevels();
+    if (stressTarget && enemyCount < stressTarget) updateSpawns(true);
+    updateHeroPose();
     effects.step(dt, swingProgress(slashAge / SWING_TIME));
     hud.vitals(hp, maxHp, time, boss);
-    draw(dt, simulationDt);
+    draw(dt, movementDt);
 
-    fpsTime += elapsed;
-    frames++;
-    if (fpsTime >= 0.5) {
-      fpsOutput.value = String(Math.round(frames / fpsTime));
-      fpsTime = 0;
-      frames = 0;
+    while (frameCount && (frameCount === frameTimes.length || frameSum - frameTimes[frameStart] + elapsed >= 2)) {
+      frameSum -= frameTimes[frameStart];
+      frameCount--;
+      frameStart = (frameStart + 1) % frameTimes.length;
+    }
+    frameTimes[(frameStart + frameCount++) % frameTimes.length] = elapsed;
+    frameSum += elapsed;
+    if (stressTarget && now >= nextFpsReadout) {
+      fpsOutput.value = String(Math.round(getPerf().fps));
+      nextFpsReadout = now + 250;
     }
     requestAnimationFrame(frame);
   }
@@ -822,24 +1048,36 @@ function startGame(renderer) {
       if (!Number.isSafeInteger(count) || count < 0 || !knownType) {
         throw new RangeError('無效的擊倒數或敵人類型');
       }
-      if (count > 0) recordKills(count, type);
+      if (count > 0) {
+        recordKills(count, type);
+        presentLevels();
+      }
       return getProgress();
     },
-    rerollForTest(seed = affixSeed, forced) {
-      const previousCooldown = stats.blade.interval;
-      Object.assign(weapons.blade, rollAffixes(seededRandom(seed), forced));
-      recompute('blade');
-      weapons.blade.timer *= stats.blade.interval / previousCooldown;
-      refreshProgress();
-      return getProgress();
+    getLevelUp: () => ({ open: levelChoices.length > 0,
+      choices: levelChoices.map(({ id, kind, label }) => ({ id, kind, label })) }),
+    chooseLevelUp,
+    setAutoPick(value) {
+      autoPick = Boolean(value);
+      presentLevels();
+      return autoPick;
     },
-    grantWeapon,
-    grantPassive,
+    getPerf,
+    grantWeapon(id) {
+      const granted = grantWeapon(id);
+      if (granted) refreshProgress();
+      return granted;
+    },
+    grantPassive(id) {
+      const granted = grantPassive(id);
+      if (granted) refreshProgress();
+      return granted;
+    },
     setLevel(id, level) {
       if (!Object.hasOwn(weapons, id) || !Number.isInteger(level) || level < 1 || level > CONFIG.maxLevel) return false;
       grantWeapon(id);
       Object.assign(weapons[id], { level, xp: 0 });
-      levelChanged(weapons[id]);
+      recompute(id);
       refreshProgress();
       return true;
     },
@@ -860,8 +1098,7 @@ function startGame(renderer) {
     skipTime(seconds) {
       if (!Number.isFinite(time + seconds) || !Number.isFinite(seconds) || seconds < 0 || dead || won) return false;
       // Preserve combat lifetimes while moving the encounter schedule forward.
-      for (const slash of followupSlashes) slash.at += seconds;
-      if (pendingSlash) pendingSlash.at += seconds;
+      for (let i = 0; i < followupCount; i++) followupSlashes[i].at += seconds;
       time += seconds;
       updateSpawns(false);
       hud.vitals(hp, maxHp, time, boss);
@@ -870,20 +1107,21 @@ function startGame(renderer) {
     getEnemies: () => enemies.filter(enemy => enemy.hp > 0).map(enemy => {
       const { id, type, hp, maxHp, speed, baseSpeed, slow } = enemy;
       const { x, z } = enemy.root.position;
-      return { id, type, hp, maxHp, speed, baseSpeed, slow, x, z };
+      return { id, type, hp, maxHp, speed, baseSpeed, slow, speedFactor: 1 - slow, x, z };
     }),
     getArrays: combat.getArrays,
     getStats: () => ({ hits: { ...hits }, kills: { ...weaponKills } }),
-    setInvincible(value) { invincible = Boolean(value); },
+    setInvincible(value) { invincible = Boolean(stressTarget) || Boolean(value); },
     spawnEnemy,
     setHp,
     killAll(type) {
       for (const enemy of enemies) {
         if (enemy.hp > 0 && enemy !== boss && (!type || type === enemy.type)) {
-          damageEnemy(enemy, enemy.hp, 'blade', 0, 0);
+          damageEnemy(enemy, enemy.hp, 'blade', 0, 0, false, true);
         }
       }
-      if (boss && (!type || type === 'boss')) damageEnemy(boss, boss.hp, 'blade', 0, 0);
+      if (boss && (!type || type === 'boss')) damageEnemy(boss, boss.hp, 'blade', 0, 0, false, true);
+      presentLevels();
     },
     // Pose-only override: simulation, facing, cooldown and damage keep running.
     previewPose(mode, t = 0) {
@@ -939,9 +1177,11 @@ function startGame(renderer) {
         speed: velocity.length(),
         facingAngle,
         lastMoveDir: { x: lastMoveDir.x, y: lastMoveDir.y, z: lastMoveDir.z },
-        kills, hp, maxHp, dead, won, time, eliteTokens, passives: [...passives], weapons: getWeapons(),
+        kills, hp, maxHp, dead, won, time, eliteTokens, passives: [...passives.keys()], passiveLevels: Object.fromEntries(passives), weapons: getWeapons(),
         enemyCount,
         slashCount,
+        slashAngle,
+        heavySlash: Boolean(currentSlash.heavy),
         slashing: slashAge < SWING_TIME,
       };
     },

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './progression.js';
 
-export function createCombat(scene, enemies, player, damageEnemy) {
+export function createCombat(scene, enemies, grid, player, damageEnemy) {
   const c = CONFIG.combat;
   const cap = CONFIG.caps;
   const dartShape = new THREE.BoxGeometry(0.075, 0.075, 0.72);
@@ -32,14 +32,17 @@ export function createCombat(scene, enemies, player, damageEnemy) {
     return { mesh, core };
   });
 
+  const nearby = [];
   const candidates = [];
+  // Insertion order tracks only the handful of hits this dart can still land.
+  const alongHits = new Float64Array(cap.dartHits);
   function fireDarts(stats, route) {
     let nearest;
     let closest = Infinity;
     for (const enemy of enemies) {
       if (enemy.hp <= 0) continue;
       const { x, z } = enemy.root.position;
-      const d = Math.hypot(x - player.x, z - player.z);
+      const d = (x - player.x) ** 2 + (z - player.z) ** 2;
       if (d < closest) {
         closest = d;
         nearest = enemy;
@@ -80,18 +83,30 @@ export function createCombat(scene, enemies, player, damageEnemy) {
       const limit = Math.min(cap.dartHits, stats.hits + Number(stats.tail > 0));
       candidates.length = 0;
       if (dart.hits < limit) {
-        for (const enemy of enemies) {
-          if (enemy.hp <= 0 || dart.seen.has(enemy.id)) continue;
+        const margin = stats.width * Math.sqrt(CONFIG.enemies.boss.scale) * Math.SQRT2;
+        const endX = dart.x + dx * travel;
+        const endZ = dart.z + dz * travel;
+        grid.query(Math.min(dart.x, endX) - margin, Math.min(dart.z, endZ) - margin,
+          Math.max(dart.x, endX) + margin, Math.max(dart.z, endZ) + margin, nearby);
+        const remainingHits = limit - dart.hits;
+        for (const enemy of nearby) {
+          if (dart.seen.has(enemy.id)) continue;
           const x = enemy.root.position.x - dart.x;
           const z = enemy.root.position.z - dart.z;
           const along = x * dx + z * dz;
           const width = stats.width * Math.sqrt(enemy.root.scale.x);
-          if (along >= -width && along <= travel + width && Math.abs(x * dz - z * dx) <= width) {
-            candidates.push({ enemy, along });
+          if (along < -width || along > travel + width || Math.abs(x * dz - z * dx) > width) continue;
+          let i = Math.min(candidates.length, remainingHits - 1);
+          if (candidates.length === remainingHits && along >= alongHits[i]) continue;
+          while (i > 0 && along < alongHits[i - 1]) {
+            candidates[i] = candidates[i - 1];
+            alongHits[i] = alongHits[i - 1];
+            i--;
           }
+          candidates[i] = enemy;
+          alongHits[i] = along;
         }
-        candidates.sort((a, b) => a.along - b.along);
-        for (const { enemy } of candidates) {
+        for (const enemy of candidates) {
           const n = dart.hits;
           const firstDamage = stats.damage * (route === 'B'
             ? (returning ? c.dartB.returnDamage : c.dartB.outboundDamage)
@@ -158,11 +173,11 @@ export function createCombat(scene, enemies, player, damageEnemy) {
       const tick = active && !burst && array.age >= array.nextTick;
       if (tick) array.nextTick += stats.tick;
       if (!active && !detonate) continue;
-      for (const enemy of enemies) {
-        if (enemy.hp <= 0) continue;
+      grid.query(x - radius, z - radius, x + radius, z + radius, nearby);
+      for (const enemy of nearby) {
         const d = Math.hypot(enemy.root.position.x - x, enemy.root.position.z - z);
         if (d > radius) continue;
-        if (!burst) {
+        if (active) {
           const slow = route === 'A' && d <= radius * c.talismanA.innerRadius ? c.talismanA.innerSlow : stats.slow;
           enemy.rawSlow = Math.max(enemy.rawSlow, slow);
         }

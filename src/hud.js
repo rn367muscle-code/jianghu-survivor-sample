@@ -5,7 +5,7 @@ export function clockLabel(seconds) {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 }
 
-export function createHud(weapons, passives, selectRoute) {
+export function createHud(weapons, passives, selectRoute, selectLevel) {
   const find = selector => document.querySelector(selector);
   const grid = find('#weapon-hud');
   const passiveRow = find('#passives');
@@ -14,6 +14,12 @@ export function createHud(weapons, passives, selectRoute) {
   const choice = find('#evolution');
   const title = find('#evolution-title');
   const buttons = [...choice.querySelectorAll('button')];
+  const levelCard = find('#level-up');
+  const levelTitle = find('#level-up-title');
+  const levelButtons = Array.from(levelCard.querySelectorAll('button'));
+  const xp = find('#run-xp');
+  const xpBar = find('#run-xp-bar');
+  let shownLevels;
   const hpBar = find('#hp-bar');
   const hpText = find('#hp');
   const timer = find('#timer');
@@ -35,21 +41,24 @@ export function createHud(weapons, passives, selectRoute) {
     card.className = 'weapon-card';
     card.id = id === 'blade' ? 'weapon-card' : `weapon-${id}`;
     card.innerHTML = '<div class="weapon-heading"><strong></strong><span class="rarity"></span></div>' +
-      '<p class="weapon-xp"></p><progress class="weapon-bar" aria-label="修為"></progress>' +
+      '<p class="weapon-xp"></p>' +
       '<div class="route"></div><ul class="affixes"></ul>';
     card.setAttribute('aria-label', spec.name);
     grid.append(card);
-    cards[id] = card;
+    const [name, rarity, xp, route, affixes] = card.querySelectorAll('strong, .rarity, .weapon-xp, .route, ul');
+    cards[id] = { name, rarity, xp, route, affixes };
     if (id === 'blade') {
-      const ids = ['level', 'rarity', 'xp', 'bar', 'affixes'];
-      [...card.querySelectorAll('strong, .rarity, .weapon-xp, progress, ul')]
-        .forEach((element, index) => { element.id = `weapon-${ids[index]}`; });
+      name.id = 'weapon-level';
+      rarity.id = 'weapon-rarity';
+      xp.id = 'weapon-xp';
+      affixes.id = 'weapon-affixes';
     }
   }
 
   buttons.forEach(button => button.addEventListener('click', () => {
     if (offered) selectRoute(offered, button.dataset.route);
   }));
+  levelButtons.forEach((button, index) => button.addEventListener('click', () => selectLevel(index)));
   restart.addEventListener('click', () => location.reload());
 
   function showChoice(id) {
@@ -62,37 +71,56 @@ export function createHud(weapons, passives, selectRoute) {
     for (const button of buttons) {
       const route = button.dataset.route;
       const preview = document.createElement('small');
-      preview.textContent = resolveAffixes(weapons[id], route, passives.has(spec.passive)).map(a => formatAffix(a)).join('・');
+      preview.textContent = resolveAffixes(weapons[id], route, passives.get(spec.passive) ?? 0).map(a => formatAffix(a)).join('・');
       button.replaceChildren(`${route} ${spec.routes[route]}`, preview);
     }
   }
 
   return {
-    progress(tokens) {
+    showLevel(choices, level) {
+      if (!choices.length) {
+        if (!levelCard.hidden) levelCard.hidden = true;
+        shownLevels = null;
+        return;
+      }
+      if (shownLevels === choices) return;
+      shownLevels = choices;
+      levelTitle.textContent = `修為 Lv${level} · 三選一`;
+      levelButtons.forEach((button, index) => {
+        button.firstElementChild.textContent = choices[index].label;
+        button.lastElementChild.textContent = choices[index].detail;
+      });
+      levelCard.hidden = false;
+      levelButtons[0].focus({ preventScroll: true });
+    },
+    progress(tokens, run, threshold) {
+      xp.value = `修為 Lv${run.level} · ${run.xp}/${threshold}`;
+      xpBar.max = threshold;
+      xpBar.value = run.xp;
       for (const [id, spec] of Object.entries(CONFIG.weapons)) {
         const weapon = weapons[id];
-        const threshold = weapon.level === CONFIG.maxLevel ? null : CONFIG.threshold(weapon.level);
         const card = cards[id];
-        card.querySelector('strong').textContent = weapon.owned ? `${spec.name} Lv${weapon.level}` : spec.name;
-        const rarity = card.querySelector('.rarity');
-        rarity.textContent = weapon.rarity ?? '';
-        rarity.dataset.rarity = weapon.rarity ?? '';
-        card.querySelector('.weapon-xp').textContent = !weapon.owned ? `${spec.unlock} 擊倒解鎖`
-          : threshold === null ? '修為 MAX' : `修為 ${weapon.xp}/${threshold}`;
-        const bar = card.querySelector('progress');
-        bar.hidden = !weapon.owned;
-        bar.max = threshold ?? 1;
-        bar.value = threshold === null ? 1 : weapon.xp;
-        card.querySelector('.route').textContent = weapon.evolution ? `${weapon.evolution} ${spec.routes[weapon.evolution]}` : '';
-        const lines = weapon.owned ? resolveAffixes(weapon, weapon.evolution, passives.has(spec.passive)).map(a => {
+        const passive = passives.get(spec.passive) ?? 0;
+        if (card.level === weapon.level && card.owned === weapon.owned && card.evolution === weapon.evolution
+          && card.passive === passive) continue;
+        card.level = weapon.level;
+        card.owned = weapon.owned;
+        card.evolution = weapon.evolution;
+        card.passive = passive;
+        card.name.textContent = weapon.owned ? `${spec.name} Lv${weapon.level}` : spec.name;
+        card.rarity.textContent = weapon.rarity ?? '';
+        card.rarity.dataset.rarity = weapon.rarity ?? '';
+        card.xp.textContent = weapon.owned ? '' : '升級自選';
+        card.route.textContent = weapon.evolution ? `${weapon.evolution} ${spec.routes[weapon.evolution]}` : '';
+        const lines = weapon.owned ? resolveAffixes(weapon, weapon.evolution, passive).map(a => {
           const line = document.createElement('li');
           line.textContent = formatAffix(a);
           return line;
         }) : [];
-        card.querySelector('ul').replaceChildren(...lines);
+        card.affixes.replaceChildren(...lines);
       }
       passiveRow.textContent = Object.values(CONFIG.weapons).map(spec => passives.has(spec.passive)
-        ? spec.passiveName : '空槽').join(' · ');
+        ? `${spec.passiveName} Lv${passives.get(spec.passive)}` : '空槽').join(' · ');
       tokenCount.value = String(tokens);
     },
     showChoice,

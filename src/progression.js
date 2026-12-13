@@ -7,7 +7,6 @@ export const CONFIG = {
   damagePerLevel: 0.08,
   threshold: level => Math.round(4 + 4 * level ** 1.2),
   xp: { zako: 1, fast: 1, tough: 2, elite: 8, boss: 40 },
-  passiveLevel: 5,
   eliteFirst: 60,
   eliteInterval: 75,
   bossTime: 330,
@@ -26,21 +25,21 @@ export const CONFIG = {
   },
   weapons: {
     blade: {
-      name: '斷水刀', passive: 'tiaoxi', passiveName: '調息', unlock: 0,
+      name: '斷水刀', passive: 'tiaoxi', passiveName: '調息',
       routes: { A: '拔刀一閃', B: '回風雙斬' },
       base: { damage: 12, interval: 0.8, arc: 55 * Math.PI / 180, radius: 3, echoes: 0 },
       levels: [{}, { damage: 2.4 }, { echoes: 2 }, { interval: -0.12 }, { arc: 0.12, radius: 0.18 },
         { damage: 3 }, { echoes: 3, radius: 0.15 }, { interval: -0.08 }],
     },
     dart: {
-      name: '穿雲鏢', passive: 'toujin', passiveName: '透勁', unlock: 25,
+      name: '穿雲鏢', passive: 'toujin', passiveName: '透勁',
       routes: { A: '一線穿心', B: '燕返鏢' },
       base: { damage: 13, interval: 1.05, count: 1, hits: 2, speed: 15, radius: 9, width: 0.34, spread: 0.095 },
       levels: [{}, { count: 1 }, { hits: 1 }, { speed: 3 }, { spread: -0.025 }, { radius: 1.4, interval: -0.12 },
         { count: 2 }, { hits: 1 }],
     },
     talisman: {
-      name: '鎮岳符', passive: 'liuhen', passiveName: '留痕', unlock: 70,
+      name: '鎮岳符', passive: 'liuhen', passiveName: '留痕',
       routes: { A: '伏岳陣', B: '遷山印' },
       base: { damage: 7, interval: 5.6, radius: 2.45, delay: 0.65, duration: 2.1, tick: 0.83, slow: 0.38 },
       levels: [{}, { radius: 0.35 }, { damage: 1.5 }, { duration: 0.3 }, { delay: -0.13 }, { damage: 2, radius: 0.2 },
@@ -151,7 +150,7 @@ export function resolveAffixes(weapon, route = weapon.evolution, passive = false
   return weapon.affixes.map(entry => {
     let conversion = conversions[entry.id];
     if (entry.id === 'tail' && !route) {
-      const hits = levelStats('dart', weapon.level).hits + Number(passive);
+      const hits = levelStats('dart', weapon.level).hits + Number(passive > 0);
       if (hits >= CONFIG.caps.dartHits) conversion = CONFIG.conversions.dart.A.tail;
     }
     if (!conversion) return { ...entry };
@@ -179,7 +178,7 @@ function levelStats(id, level) {
   return stats;
 }
 
-export function weaponStats(weapon, passive) {
+export function weaponStats(weapon, passive = 0) {
   const { id, evolution: route } = weapon;
   const base = levelStats(id, weapon.level);
   const stats = { ...base };
@@ -211,20 +210,20 @@ export function weaponStats(weapon, passive) {
       stats.spread = 0;
       stats.hits++;
     }
-    stats.hits = Math.min(cap.dartHits, stats.hits + Number(passive));
+    stats.hits = Math.min(cap.dartHits, stats.hits + Number(passive > 0));
     stats.tail = value('tail');
-    stats.speed *= 1 + value('swift');
+    stats.speed *= 1 + value('swift') + dartPassiveSpeed(passive);
     stats.first = value('star');
     stats.follow = value('follow');
     stats.returnFirst = value('return');
   } else {
-    if (passive) stats.duration += c.lingering;
+    stats.duration += talismanPassiveDuration(passive);
     if (route === 'A') stats.radius *= c.talismanA.radius;
     if (route === 'B') {
       stats.interval *= c.talismanB.interval;
       stats.duration *= c.talismanB.duration;
       stats.damage *= c.talismanB.damage;
-      stats.slow = 0;
+      stats.slow *= 0.65;
     }
     stats.radius *= 1 + Math.min(cap.range, value('broad') + value('burstRadius'));
     stats.delay *= 1 - value('quick');
@@ -232,3 +231,7 @@ export function weaponStats(weapon, passive) {
   }
   return stats;
 }
+
+export const bladeCharge = level => CONFIG.combat.charge / (1 + Math.max(0, level - 1) * 0.2);
+export const dartPassiveSpeed = level => Math.max(0, level - 1) * 0.08;
+export const talismanPassiveDuration = level => CONFIG.combat.lingering * 4 * level / (level + 3);

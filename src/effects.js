@@ -55,6 +55,29 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
   arc.visible = false;
   scene.add(arc);
   let arcAge = TRAIL_TIME;
+  let currentHalfArc = halfArc;
+  let currentRadius = radius;
+
+  const cueColors = [0xffbc63, 0x96e1ff, 0xffe097];
+  const cues = cueColors.map((color, index) => {
+    const shape = index === 0 ? new THREE.RingGeometry(0.86, 1, 24, 1, -2.53, 1.92)
+      : new THREE.RingGeometry(0.83, 1, 24);
+    shape.rotateX(-Math.PI / 2);
+    const material = new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
+    const mesh = new THREE.Mesh(shape, material);
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  });
+  const popShape = new THREE.RingGeometry(0.7, 1, 12).rotateX(-Math.PI / 2);
+  const pops = Array.from({ length: 12 }, () => {
+    const material = new THREE.MeshBasicMaterial({ color: 0xffbb79, transparent: true, depthWrite: false });
+    const mesh = new THREE.Mesh(popShape, material);
+    mesh.visible = false;
+    scene.add(mesh);
+    return { mesh, size: 1, life: 0 };
+  });
+  let popCursor = 0;
 
   const count = 384;
   const particlePositions = new Float32Array(count * 3);
@@ -111,9 +134,32 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
 
   return {
     setSlashShape(halfArc, radius) {
-      const geometry = createArcGeometry(halfArc, radius);
-      arc.geometry.dispose();
-      arc.geometry = geometry;
+      if (halfArc === currentHalfArc && radius === currentRadius) return;
+      currentHalfArc = halfArc;
+      currentRadius = radius;
+      const attr = arc.geometry.attributes.position;
+      for (let i = 0; i <= ARC_STEPS; i++) {
+        const fraction = i / ARC_STEPS;
+        const angle = (fraction * 2 - 1) * halfArc;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const inner = radius - 1.35 * Math.sin(Math.PI * fraction) ** 0.8;
+        const y = (fraction - 0.5) * 0.56;
+        attr.setXYZ(2 * i, sin * inner, y, cos * inner);
+        attr.setXYZ(2 * i + 1, sin * radius, y, cos * radius);
+      }
+      attr.needsUpdate = true;
+      arc.geometry.computeBoundingSphere();
+    },
+    windup(index, position, remaining, duration, angle) {
+      const cue = cues[index];
+      cue.visible = duration > 0 && remaining > 0 && remaining <= duration;
+      if (!cue.visible) return;
+      const progress = 1 - remaining / duration;
+      cue.position.set(position.x, 0.055 + index * 0.001, position.z);
+      cue.rotation.y = index === 0 ? angle : 0;
+      cue.scale.setScalar((1.18 + index * 0.18) * (0.84 + progress * 0.34));
+      cue.material.opacity = 0.32 + progress * 0.62;
     },
     startSlash(x, z, angle) {
       arc.position.set(x, 0.96, z);
@@ -123,16 +169,27 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
       arcMaterial.uniforms.fade.value = 1;
       arc.visible = true;
     },
-    hit(x, z, damage, killed, dx, dz) {
+    hit(x, z, damage, killed, dx, dz, crit, scale) {
       const number = numbers[numberCursor];
       numberCursor = (numberCursor + 1) % numbers.length;
       number.element.textContent = damage;
       number.element.classList.toggle('kill', killed);
+      number.element.classList.toggle('crit', crit);
+      number.height = 1.8 * scale;
+      number.drift = ((numberCursor % 5) - 2) * 0.28;
       number.x = x;
       number.z = z;
       number.life = numberDuration;
 
-      const emitted = killed ? 23 : 9;
+      if (killed) {
+        const pop = pops[popCursor];
+        popCursor = (popCursor + 1) % pops.length;
+        pop.size = scale;
+        pop.life = 0.18;
+        pop.mesh.position.set(x, 0.045, z);
+        pop.mesh.visible = true;
+      }
+      const emitted = killed ? 12 : crit ? 6 : 3;
       for (let i = 0; i < emitted; i++) {
         const index = particleCursor;
         particleCursor = (particleCursor + 1) % count;
@@ -144,7 +201,7 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
         particle.vy = 1.4 + Math.random() * 2.5;
         particle.vz = Math.sin(angle) * speed + dz * 1.3;
         particlePositions[index * 3] = x;
-        particlePositions[index * 3 + 1] = 1 + Math.random() * 0.36;
+        particlePositions[index * 3 + 1] = scale * (1 + Math.random() * 0.36);
         particlePositions[index * 3 + 2] = z;
         particleTint[index] = killed ? Math.random() : 0;
       }
@@ -159,6 +216,14 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
         arc.visible = arcAge < TRAIL_TIME;
         arcMaterial.uniforms.sweep.value = Math.min(1.11, sweep * 1.12);
         arcMaterial.uniforms.fade.value = Math.max(0, 1 - Math.max(0, arcAge - 0.09) / (TRAIL_TIME - 0.09));
+      }
+      for (const pop of pops) {
+        if (!pop.mesh.visible) continue;
+        pop.life = Math.max(0, pop.life - dt);
+        pop.mesh.visible = pop.life > 0;
+        const progress = 1 - pop.life / 0.18;
+        pop.mesh.scale.setScalar(pop.size * (0.3 + progress * 0.9));
+        pop.mesh.material.opacity = (1 - progress) * 0.85;
       }
       let hasParticles = false;
       for (let i = 0; i < count; i++) {
@@ -188,7 +253,7 @@ export function createEffects(scene, numberLayer, halfArc, radius) {
           continue;
         }
         const progress = 1 - number.life / numberDuration;
-        projection.set(number.x, 1.82 + progress * 0.92, number.z).project(camera);
+        projection.set(number.x + number.drift * progress, number.height + progress * 0.92, number.z).project(camera);
         const x = (projection.x + 1) * width / 2;
         const y = (1 - projection.y) * height / 2;
         number.element.hidden = false;
