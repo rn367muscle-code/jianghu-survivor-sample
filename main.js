@@ -136,25 +136,38 @@ function startGame(renderer) {
   });
   const effects = createEffects(scene, document.querySelector('#numbers'), HALF_ARC, SLASH_RADIUS);
 
+  const STICK_RADIUS = 52; // Knob travel; the visual base radius is 60px.
+  const DEADZONE = 0.08;
+  const CURVE = 1.3;
+  const TAU_ACCEL = 0.04;
+  const TAU_DECEL = 0.035;
+  const TURN_RATE = 16;
+
   const keys = new Set();
   const moveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']);
   window.addEventListener('keydown', event => {
     if (moveKeys.has(event.code)) {
       event.preventDefault();
       keys.add(event.code);
+      if (!joystick.active) showTouchControls(false);
     }
   });
   window.addEventListener('keyup', event => keys.delete(event.code));
-  const joystick = { active: false, x: 0, y: 0 };
+  const joystick = { active: false, x: 0, y: 0, baseX: 0, baseY: 0, knobX: 0, knobY: 0 };
   const joystickBase = document.querySelector('#joystick');
   const controlsHint = document.querySelector('#controls-hint');
   const keyboardHint = controlsHint.textContent;
-  const deadZone = 0.1;
   let joystickPointer = null;
+  let ghostHint = true;
 
   function showTouchControls(show) {
     joystickBase.hidden = !show;
-    controlsHint.textContent = show ? '拖曳搖桿移動，斷水刀自動朝最後移動方向揮砍' : keyboardHint;
+    controlsHint.textContent = show ? '左半邊螢幕按住拖曳移動，斷水刀自動朝最後移動方向揮砍' : keyboardHint;
+    if (show && ghostHint) {
+      setBase(76, window.innerHeight - 150, true);
+      setKnob(0, 0);
+      joystickBase.classList.add('ghost');
+    }
   }
 
   const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -169,49 +182,82 @@ function startGame(renderer) {
   });
 
   function setKnob(x, y) {
+    joystick.knobX = joystick.baseX + x;
+    joystick.knobY = joystick.baseY + y;
     joystickBase.style.setProperty('--knob-x', `${x}px`);
     joystickBase.style.setProperty('--knob-y', `${y}px`);
   }
 
-  function updateJoystick(event) {
-    if (event.pointerId !== joystickPointer) return;
-    const { left, top, width, height } = joystickBase.getBoundingClientRect();
-    const radius = width / 2;
-    const x = (event.clientX - left - width / 2) / radius;
-    const y = (event.clientY - top - height / 2) / radius;
-    const distance = Math.hypot(x, y);
-    const clamp = Math.max(1, distance);
-    setKnob(x / clamp * radius, y / clamp * radius);
+  function setBase(x, y, clampToSafeArea = false) {
+    if (clampToSafeArea) {
+      const style = getComputedStyle(field);
+      const inset = side => parseFloat(style.getPropertyValue(`--safe-${side}`)) || 0;
+      x = THREE.MathUtils.clamp(x, 64 + inset('left'), window.innerWidth - 64 - inset('right'));
+      y = THREE.MathUtils.clamp(y, 64 + inset('top'), window.innerHeight - 64 - inset('bottom'));
+    }
+    joystick.baseX = x;
+    joystick.baseY = y;
+    joystickBase.style.left = `${x}px`;
+    joystickBase.style.top = `${y}px`;
+  }
 
-    const scale = distance > deadZone
-      ? (Math.min(1, distance) - deadZone) / ((1 - deadZone) * distance)
-      : 0;
-    joystick.x = scale ? x * scale : 0;
-    joystick.y = scale ? y * scale : 0;
+  function updateJoystick(event, followBase = true) {
+    if (event.pointerId !== joystickPointer) return;
+    const x = event.clientX - joystick.baseX;
+    const y = event.clientY - joystick.baseY;
+    const distance = Math.hypot(x, y);
+    const travel = Math.min(distance, STICK_RADIUS);
+    const nx = distance ? x / distance : 0;
+    const ny = distance ? y / distance : 0;
+    // After activation, let the base follow excess drag without an edge clamp.
+    if (followBase && distance > STICK_RADIUS) {
+      setBase(event.clientX - nx * STICK_RADIUS, event.clientY - ny * STICK_RADIUS);
+    }
+    setKnob(nx * travel, ny * travel);
+
+    const d = travel / STICK_RADIUS;
+    // Remap the live range so full speed arrives at 92% travel.
+    const m = THREE.MathUtils.clamp((d - DEADZONE) / (0.92 - DEADZONE), 0, 1);
+    const out = d > DEADZONE ? 0.18 + 0.82 * Math.pow(m, CURVE) : 0;
+    joystick.x = nx * out;
+    joystick.y = ny * out;
   }
 
   function resetJoystick() {
     const pointer = joystickPointer;
     joystickPointer = null;
     Object.assign(joystick, { active: false, x: 0, y: 0 });
+    ghostHint = false;
+    joystickBase.classList.remove('active', 'ghost');
     setKnob(0, 0);
-    if (pointer !== null && joystickBase.hasPointerCapture(pointer)) {
-      joystickBase.releasePointerCapture(pointer);
+    if (pointer !== null && field.hasPointerCapture(pointer)) {
+      field.releasePointerCapture(pointer);
     }
   }
 
-  joystickBase.addEventListener('pointerdown', event => {
-    if (!running || event.pointerType !== 'touch' || joystick.active) return;
-    joystickBase.setPointerCapture(event.pointerId);
+  field.addEventListener('pointerdown', event => {
+    if (!running || event.pointerType !== 'touch' || joystickPointer !== null) return;
+    if (event.clientX > window.innerWidth * 0.65 || event.clientY < window.innerHeight * 0.15) return;
+    event.preventDefault();
     joystickPointer = event.pointerId;
     joystick.active = true;
-    updateJoystick(event);
+    ghostHint = false;
+    joystickBase.classList.remove('ghost');
+    joystickBase.classList.add('active');
+    setBase(event.clientX, event.clientY, true);
+    field.setPointerCapture(event.pointerId);
+    updateJoystick(event, false);
   });
-  joystickBase.addEventListener('pointermove', updateJoystick);
+  field.addEventListener('pointermove', updateJoystick);
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    joystickBase.addEventListener(type, event => {
+    field.addEventListener(type, event => {
       if (event.pointerId === joystickPointer) resetJoystick();
     });
+  }
+  for (const type of ['contextmenu', 'touchmove']) {
+    field.addEventListener(type, event => {
+      if (running) event.preventDefault();
+    }, { passive: false });
   }
 
   function resetInput() {
@@ -251,6 +297,8 @@ function startGame(renderer) {
   const position = player.root.position;
   const follow = new THREE.Vector3();
   const lastMoveDir = new THREE.Vector3(1, 0, 0);
+  const velocity = new THREE.Vector3();
+  const targetVelocity = new THREE.Vector3();
   let walkPhase = 0;
   let gait = 0;
   let facingAngle = Math.PI / 2;
@@ -284,18 +332,26 @@ function startGame(renderer) {
   function movePlayer(dt) {
     const x = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
     const z = Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'));
-    const moveX = x + joystick.x;
-    const moveZ = z + joystick.y;
-    const magnitude = Math.hypot(moveX, moveZ);
-    const moving = magnitude > 0;
-    if (moving) {
-      lastMoveDir.set(moveX, 0, moveZ).normalize();
-      position.addScaledVector(lastMoveDir, SPEED * dt * Math.min(1, magnitude) * (slashAge < SWING_TIME ? 0.72 : 1));
-      walkPhase += dt * 13;
+    const keyboardMoving = x !== 0 || z !== 0;
+    const moveX = keyboardMoving ? x : joystick.x;
+    const moveZ = keyboardMoving ? z : joystick.y;
+    const out = keyboardMoving ? 1 : Math.hypot(moveX, moveZ);
+    if (out > 0) {
+      lastMoveDir.set(moveX, 0, moveZ * Math.SQRT2).normalize();
     }
-    gait += (Number(moving) - gait) * (1 - Math.exp(-16 * dt));
-    const look = slashAge < SWING_TIME ? slashAngle : Math.atan2(lastMoveDir.x, lastMoveDir.z);
-    facingAngle += angleDelta(facingAngle, look) * (1 - Math.exp(-19 * dt));
+    const targetSpeed = SPEED * out * (slashAge < SWING_TIME ? 0.72 : 1);
+    targetVelocity.copy(lastMoveDir).multiplyScalar(targetSpeed);
+    const tau = targetSpeed < velocity.length() ? TAU_DECEL : TAU_ACCEL;
+    velocity.lerp(targetVelocity, 1 - Math.exp(-dt / tau));
+    if (velocity.length() < 0.05) velocity.set(0, 0, 0);
+    const speedActual = velocity.length();
+    position.addScaledVector(velocity, dt);
+    walkPhase += dt * speedActual * (13 / SPEED);
+    gait += (THREE.MathUtils.clamp(speedActual / SPEED * 1.4, 0, 1) - gait) * (1 - Math.exp(-16 * dt));
+    const direction = out > 0 && speedActual > 0 ? velocity : lastMoveDir;
+    const look = slashAge < SWING_TIME ? slashAngle : Math.atan2(direction.x, direction.z);
+    const turn = angleDelta(facingAngle, look) * (1 - Math.exp(-TURN_RATE * dt));
+    facingAngle += THREE.MathUtils.clamp(turn, -18 * dt, 18 * dt);
     facingAngle = angleDelta(0, facingAngle);
     player.root.rotation.y = facingAngle;
   }
@@ -524,13 +580,16 @@ function startGame(renderer) {
       return { ...joystick };
     },
     getState() {
-      const keyboardMoving = keys.size > 0;
+      const keyboardMoving = (keys.has('KeyD') || keys.has('ArrowRight')) !== (keys.has('KeyA') || keys.has('ArrowLeft'))
+        || (keys.has('KeyS') || keys.has('ArrowDown')) !== (keys.has('KeyW') || keys.has('ArrowUp'));
       const joystickMoving = joystick.x !== 0 || joystick.y !== 0;
-      const inputSource = joystickMoving ? (keyboardMoving ? 'mixed' : 'joystick') : (keyboardMoving ? 'keyboard' : 'none');
+      const inputSource = keyboardMoving ? 'keyboard' : (joystickMoving ? 'joystick' : 'none');
       return {
         joystick: { ...joystick },
         inputSource,
         playerPos: { x: position.x, y: position.y, z: position.z },
+        velocity: { x: velocity.x, z: velocity.z },
+        speed: velocity.length(),
         facingAngle,
         lastMoveDir: { x: lastMoveDir.x, y: lastMoveDir.y, z: lastMoveDir.z },
         kills,
