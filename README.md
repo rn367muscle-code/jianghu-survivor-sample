@@ -41,3 +41,39 @@ Play the hosted version on [GitHub Pages](https://rn367muscle-code.github.io/jia
 - `src/figures.js` builds figures from shared low-poly primitives.
 - `src/effects.js` renders blade trails, particles, and damage numbers.
 - `vendor/` contains the pinned Three.js 0.187.0 ES modules. Three.js is licensed under the MIT License.
+
+## Hero v2
+
+The procedural wuxia hero uses an ink-blue robe, ivory lining/sash and crimson ribbons,
+a painted +Z-facing face, rounded limbs and a jointed walk/idle/diagonal-slash rig.
+The 0.18-second attack and its 54% hit event are unchanged; a 0.12-second visual recovery
+blends back to locomotion. All textures are cached 128px canvas albedo/normal maps.
+
+Expected indexed triangle budget (including the hidden sword, excluding the shadow):
+
+| Parts | Triangles |
+| --- | ---: |
+| Torso / collar / crossed lapels | 96 + 48 + 160 = 304 |
+| Belt / knot / neck | 24 + 64 + 32 = 120 |
+| Head / hair cap / headband / topknot / knot ring | 288 + 108 + 24 + 64 + 32 = 516 |
+| Two ponytail segments | 160 |
+| Ribbon and sash strips | 16 |
+| Both arms (shoulder, two sleeves, cuff, hand) | 448 |
+| Both legs and boots | 480 |
+| Two outer skirts, two linings, two hem bands | 168 |
+| Sheath, fittings and sheathed handle | 176 |
+| Drawn sword (three boxes and four-sided point) | 44 |
+| **Total** | **2,432** |
+
+There are 52 hero meshes and 11 hero materials; the existing blob adds one mesh,
+16 triangles and one material. Counts follow the vendored r187 index generation
+(capsules include their pole triangles). Confirm with `window.__game.getHeroStats()`.
+
+For screenshots, `window.__game.previewPose('idle', 1)` freezes the breathing time;
+`previewPose('walk', 0.25)` freezes a walking-cycle fraction; `previewPose('slash', 0.54)`
+freezes the hit pose. `previewPose(null)` restores normal posing. Only posing is overridden:
+movement, facing, enemies, effects and attacks continue, so use `?enemies=0` for inspection.
+The pose function reuses one state object and allocates no objects per frame.
+
+Static review only on this PC: browser/WebGL rendering and phone frame cost still need
+verification, especially face readability, cloth intersections and slash alignment with the trail.

@@ -139,23 +139,59 @@ let heroMaterials;
 export function getHeroMaterials() {
   if (heroMaterials) return heroMaterials;
   const definitions = [
-    ['skin', 0xc78d67, 0.87, 0, 0.6],
+    ['skin', 0xe4b795, 0.87, 0, 0.35],
     ['hair', 0x19232b, 0.88, 0, 0.8],
-    ['robe', 0x244d50, 0.91, 0, 0.85],
-    ['jade', 0x3d8178, 0.89, 0, 0.8],
-    ['wrap', 0xe0cfa8, 0.93, 0, 0.85],
+    ['robe', 0x18334f, 0.91, 0, 0.5],
+    ['jade', 0x315c78, 0.89, 0, 0.5],
+    ['wrap', 0xf5e4bd, 0.93, 0, 0.45],
     ['belt', 0x402f2c, 0.83, 0, 0.8],
     ['brass', 0xca9650, 0.4, 0.5, 0.65],
     ['boot', 0x19232a, 0.86, 0, 0.8],
     ['steel', 0xb5e6df, 0.3, 0.35, 0.6],
+    ['accent', 0xc83c3f, 0.9, 0, 0.45],
   ];
   heroMaterials = Object.fromEntries(definitions.map(([kind, tint, roughness, metalness, strength], index) => {
     const material = new THREE.MeshStandardMaterial({
-      name: `hero-${kind}`, color: 0xffffff, ...maps(kind, tint, 1701 + index),
+      name: `hero-${kind}`, color: 0xffffff, ...maps(kind === 'accent' ? 'robe' : kind, tint, 1701 + index),
       normalScale: new THREE.Vector2(strength, strength), roughness, metalness,
       ...(kind === 'steel' ? { emissive: 0x1e5756, emissiveIntensity: 0.43 } : {}),
     });
     return [kind, material];
   }));
+  // SphereGeometry has +Z at U=0.25 (phi=PI/2), NOT U=0.5.
+  // Paint directly onto the skin albedo: no transparent face decal/draw call.
+  const face = canvas();
+  const ink = face.getContext('2d');
+  ink.drawImage(heroMaterials.skin.map.image, 0, 0);
+  for (const x of [22, 42]) {
+    const blush = ink.createRadialGradient(x, 72, 0, x, 72, 7);
+    blush.addColorStop(0, '#c5675860');
+    blush.addColorStop(1, '#c5675800');
+    ink.fillStyle = blush;
+    ink.fillRect(x - 7, 65, 14, 14);
+  }
+  ink.strokeStyle = '#28252b';
+  ink.lineWidth = 2.8;
+  ink.lineCap = 'round';
+  ink.beginPath();
+  ink.moveTo(19, 57); ink.lineTo(27, 59);
+  ink.moveTo(37, 59); ink.lineTo(45, 57);
+  ink.stroke();
+  ink.lineWidth = 2;
+  ink.beginPath();
+  ink.moveTo(20, 64); ink.lineTo(26, 65);
+  ink.moveTo(38, 65); ink.lineTo(44, 64);
+  ink.stroke();
+  ink.fillStyle = '#24212a';
+  ink.fillRect(23, 64, 2, 3); ink.fillRect(39, 64, 2, 3);
+  ink.strokeStyle = '#ac735e'; ink.lineWidth = 1.2;
+  ink.beginPath(); ink.moveTo(32, 69); ink.lineTo(31, 73); ink.lineTo(33, 73); ink.stroke();
+  ink.strokeStyle = '#88564e';
+  ink.beginPath(); ink.moveTo(29, 79); ink.quadraticCurveTo(32, 80, 35, 79); ink.stroke();
+  heroMaterials.face = heroMaterials.skin.clone();
+  heroMaterials.face.name = 'hero-face';
+  heroMaterials.face.map = texture(face, true);
+  // Open robe shells and thin ribbons need visible inside faces; same maps/materials.
+  heroMaterials.robe.side = heroMaterials.wrap.side = heroMaterials.accent.side = THREE.DoubleSide;
   return heroMaterials;
 }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createEnemy, createPlayer, setEnemyFlash } from './src/figures.js';
+import { createEnemy, createPlayer, posePlayer, setEnemyFlash } from './src/figures.js';
 import { createEffects } from './src/effects.js';
 
 const SPEED = 5.2;
@@ -300,37 +300,26 @@ function startGame(renderer) {
     player.root.rotation.y = facingAngle;
   }
 
-  function posePlayer() {
-    const step = Math.sin(walkPhase) * gait;
-    const bob = Math.abs(step) * 0.066;
-    player.body.position.y = 0.82 + bob;
-    player.legs[0].rotation.x = step * 0.63;
-    player.legs[1].rotation.x = -step * 0.63;
+  const heroPoseState = { time: 0, walkPhase: 0, gait: 0, slashing: false, slashProgress: 0, aim: 0, recovery: 0 };
+  let previewMode = null;
+  let previewTime = 0;
+  let wasSwinging = false;
+  let recoveryUntil = 0;
+  function updateHeroPose() {
+    const preview = previewMode !== null;
     const swinging = slashAge < SWING_TIME;
-    player.blade.visible = swinging;
-    player.handle.visible = !swinging;
-    if (!swinging) {
-      player.body.rotation.set(0, 0, 0);
-      player.leftArm.rotation.set(step * 0.38, 0, 0.12);
-      player.rightArm.rotation.set(-step * 0.38, 0, -0.12);
-      return;
-    }
-    const progress = slashAge / SWING_TIME;
-    const draw = smooth(0, 0.24, progress);
-    const swing = swingProgress(progress);
-    const followThrough = smooth(0.86, 1, progress);
-    const aim = angleDelta(facingAngle, slashAngle);
-    const sweep = (2 * swing - 1) * HALF_ARC;
-    player.body.rotation.set(-0.09 * draw, aim + sweep * 0.42 * draw, -0.13 * Math.sin(Math.PI * swing));
-    player.leftArm.rotation.set(-0.47 * draw, 0, 0.48 * draw + 0.12);
-    // Reach across the waist, then extend the weapon arm through the cut.
-    player.rightArm.rotation.order = 'YXZ';
-    player.rightArm.rotation.set(
-      THREE.MathUtils.lerp(-0.34, -1.39, draw) + 0.57 * followThrough,
-      THREE.MathUtils.lerp(0.48, sweep * 0.58, draw),
-      THREE.MathUtils.lerp(1.3, -0.23, draw),
-    );
-    player.blade.rotation.set(THREE.MathUtils.lerp(0.2, 1.38, draw), 0, -0.1);
+    if (wasSwinging && !swinging) recoveryUntil = visualTime + 0.12;
+    wasSwinging = swinging;
+    heroPoseState.time = preview ? previewTime : visualTime;
+    heroPoseState.walkPhase = preview ? (previewMode === 'walk' ? previewTime * TURN : 0) : walkPhase;
+    heroPoseState.gait = preview ? Number(previewMode === 'walk') : gait;
+    heroPoseState.slashing = preview ? previewMode === 'slash' : swinging;
+    heroPoseState.slashProgress = preview
+      ? (previewMode === 'slash' ? THREE.MathUtils.clamp(previewTime, 0, 1) : 0)
+      : slashAge / SWING_TIME;
+    heroPoseState.aim = preview ? 0 : angleDelta(facingAngle, slashAngle);
+    heroPoseState.recovery = preview ? 0 : THREE.MathUtils.clamp((recoveryUntil - visualTime) / 0.12, 0, 1);
+    posePlayer(player, heroPoseState);
   }
 
   function spawnEnemy() {
@@ -448,7 +437,7 @@ function startGame(renderer) {
       slashCount++;
       effects.startSlash(slashX, slashZ, slashAngle);
     }
-    posePlayer();
+    updateHeroPose();
     effects.step(dt, swingProgress(slashAge / SWING_TIME));
   }
 
@@ -493,6 +482,16 @@ function startGame(renderer) {
   }
 
   window.__game = {
+    // Pose-only override: simulation, facing, cooldown and damage keep running.
+    previewPose(mode, t = 0) {
+      if (mode !== null && mode !== 'idle' && mode !== 'walk' && mode !== 'slash') {
+        throw new RangeError('Pose mode must be idle, walk, slash, or null');
+      }
+      if (!Number.isFinite(t)) throw new TypeError('Pose time must be finite');
+      previewMode = mode;
+      previewTime = t;
+      updateHeroPose();
+    },
     getHeroStats() {
       let triangles = 0;
       let shadowTriangles = 0;
