@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#101d20">
   <link rel="icon" href="data:,">
-  <title>江湖倖存</title>
+  <title>江湖倖存者</title>
   <!-- Pinned three@0.187.0. CDN alternative: https://unpkg.com/three@0.187.0/build/three.module.js -->
   <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eee9d7; background: #101d20; }
     html, body, #field, canvas, #joystick {
-      touch-action: none; overscroll-behavior: none;
+      overscroll-behavior: none;
       -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
     }
+    #field, canvas, #joystick { touch-action: none; }
     body { margin: 0; overflow: hidden; }
     #field, #field canvas, #numbers, #vignette {
       position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh;
@@ -28,60 +29,92 @@
       background: radial-gradient(ellipse at center, transparent 40%, #762b28 115%);
       opacity: 0;
     }
+    #lowhp-vignette {
+      position: fixed; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 46%, #af1c28bd 100%);
+      animation: breathe 1.6s ease-in-out infinite alternate;
+    }
+    @keyframes breathe { from { opacity: .48; } to { opacity: 1; } }
     #hud {
-      position: fixed; top: 0; left: 0; right: 0; display: grid; gap: 4px;
-      padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
-        6px max(8px, env(safe-area-inset-left));
-      background: linear-gradient(#070e12ed, #070e1200);
-      font-size: 11px; line-height: 1.28; font-variant-numeric: tabular-nums;
+      position: fixed; top: env(safe-area-inset-top); left: env(safe-area-inset-left);
+      right: env(safe-area-inset-right); display: grid; gap: 2px;
+      padding: 2px 8px; background: linear-gradient(#070e12ef, #070e1240);
+      font: 14px/14px system-ui, sans-serif; font-variant-numeric: tabular-nums;
     }
-    .stats, .hud-row { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px; }
-    .stats, .hud-row, .weapon-card, #toast, #evolution, #outcome > section {
-      padding: 4px 6px; border: 1px solid #b0b9a747; border-radius: 5px; background: #10191ceb;
+    .hp-line { position: relative; height: 12px; }
+    #hp {
+      position: absolute; inset: 0 6px 0 auto; font: 700 13px/12px system-ui, sans-serif;
+      text-shadow: 0 1px 2px #111, 1px 0 #111, -1px 0 #111;
     }
-    .weapon-hud { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
-    .weapon-heading { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; }
-    .rarity { color: #c2cbbb; }
-    .rarity[data-rarity="精品"], .route { color: #f0ce83; }
-    .weapon-xp { margin: 2px 0 0; }
-    progress { accent-color: #85c4ab; }
-    #run-xp-bar, #boss-bar { display: block; width: 100%; height: 6px; }
-    #hp-bar { width: 50px; height: 7px; accent-color: #94cc93; }
-    #boss-bar { flex: 1; min-width: 40px; accent-color: #e3a459; }
-    .affixes { list-style: none; padding: 0; margin: 2px 0 0; overflow-wrap: anywhere; }
-    #toast { justify-self: center; color: #ffe4a2; max-width: 100%; }
-    #evolution { justify-self: center; width: min(310px, 94%); pointer-events: auto; }
-    #evolution h2 { font-size: 11px; margin: 0 0 3px; }
-    .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-    button { font: inherit; color: #ffebbf; cursor: pointer; touch-action: manipulation; }
-    .choices button, #restart {
-      min-height: 42px; background: #2c3935; border: 1px solid #a98d57; border-radius: 4px;
+    progress { min-width: 0; width: 100%; height: 5px; border: 0; border-radius: 4px; overflow: hidden; accent-color: #97cabb; }
+    #hp-bar { display: block; height: 12px; accent-color: #94cc93; }
+    body.low-hp #hp-bar { accent-color: #f24e53; animation: breathe .85s ease-in-out infinite alternate; }
+    body.low-hp #hp { color: #ff9295; }
+    .stats { display: flex; gap: 9px; align-items: center; padding-right: 48px; white-space: nowrap; }
+    .gear, #weapon-hud, #passives { display: flex; align-items: center; gap: 4px; }
+    .gear { height: 30px; }
+    .chip {
+      box-sizing: border-box; width: 32px; height: 30px; border: 1px solid #6e8d82;
+      border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+      color: #dfefdc; background: #192e30; font-weight: 700;
     }
-    .choices small { display: block; font-size: 10px; }
-    #run-xp-bar { width: 52px; }
-    #level-up {
-      position: fixed; inset: 0; display: grid; place-items: center;
-      padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
-        max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    .chip[data-evolved] { border-color: #e7bb69; color: #ffe0a0; }
+    #passives .chip { background: #27293e; border-color: #777394; color: #eee0ff; }
+    .chip small { font-size: 10px; align-self: end; margin-bottom: 2px; }
+    #pause-button {
+      position: fixed; top: calc(24px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right));
+      width: 44px; height: 44px; font-size: 18px;
+    }
+    #boss-hud, #toast {
+      position: fixed; left: 50%; transform: translateX(-50%); width: max-content; max-width: 85%;
+      padding: 4px 8px; border-radius: 5px; background: #10191ceb; pointer-events: none;
+    }
+    #boss-hud { top: calc(74px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    #boss-bar { width: 100px; accent-color: #e3a459; }
+    #toast { top: calc(105px + env(safe-area-inset-top)); color: #ffe4a2; font-size: 13px; }
+    button {
+      font: inherit; color: #ffebbf; cursor: pointer; touch-action: manipulation;
+      min-height: 44px; background: #283a37; border: 1px solid #a98d57; border-radius: 6px;
+    }
+    button:focus-visible { outline: 2px solid #ffdf90; outline-offset: 2px; }
+    .modal {
+      position: fixed; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center;
+      padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+        calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
       background: #090f13cb;
     }
-    #level-up > section {
-      box-sizing: border-box; width: min(100%, 350px); max-height: 100%; overflow: auto;
+    .modal > section {
+      box-sizing: border-box; width: min(100%, 370px); max-height: 100%; overflow: auto;
+      min-height: 0; overscroll-behavior: contain; touch-action: pan-y;
       padding: 18px; border-radius: 10px; border: 1px solid #be9b62; background: #172427;
     }
-    #level-up h2 { margin: 0 0 12px; color: #ffe2a0; font-size: 20px; }
-    #level-up button {
-      display: block; width: 100%; min-height: 68px; padding: 10px 12px; margin-top: 8px;
-      text-align: left; background: #283a37; border: 1px solid #8b7955; border-radius: 6px;
+    .modal h2 { margin: 0 0 12px; color: #ffe2a0; font-size: 20px; }
+    .choices { display: grid; gap: 12px; }
+    .choices button, #level-up button {
+      display: block; width: 100%; padding: 9px 12px; text-align: left;
     }
-    #level-up button:focus-visible { outline: 2px solid #ffdf90; outline-offset: 2px; }
-    #level-up small { display: block; color: #ddd8c9; margin-top: 3px; font-size: 13px; }
-    #outcome { position: fixed; inset: 0; display: grid; place-items: center; background: #090f13bd; }
-    #outcome > section { min-width: 180px; padding: 20px; text-align: center; }
-    #outcome h2 { margin: 0; }
-    #restart { padding-inline: 16px; }
-    output { color: #f2e9cf; }
-    #fps { display: inline-block; min-width: 2ch; }
+    .choices button { min-height: 56px; font-size: 15px; }
+    .choices small, #level-up small { display: block; color: #ddd8c9; margin-top: 3px; }
+    .choices small { font-size: 15px; }
+    #level-up button { min-height: 64px; margin-top: 8px; }
+    #level-up small { font-size: 13px; }
+    .lock-warning { color: #f5c880; font-size: 14px; margin: 0 0 12px; }
+    #start-screen, #outcome { text-align: center; }
+    #start-screen h1 { color: #ffe2a0; margin: 4px 0 14px; }
+    #start-screen p { font-size: 14px; margin: 0 0 20px; }
+    #start-button { min-width: 160px; min-height: 52px; font-weight: 700; }
+    #pause-panel h3 { margin: 10px 0 4px; font-size: 15px; color: #b4d5c7; }
+    .loadout { list-style: none; padding: 0; margin: 0; }
+    .loadout li { padding: 5px 0; border-bottom: 1px solid #35494a; }
+    .loadout small { display: block; color: #ddd8c9; }
+    .pause-actions { display: flex; gap: 12px; margin-top: 14px; }
+    .pause-actions button { flex: 1; }
+    #restart { min-width: 140px; min-height: 48px; }
+    #controls-hint { transition: opacity .35s ease; }
+    #controls-hint.faded { opacity: 0; }
+    @media (prefers-reduced-motion: reduce) {
+      #lowhp-vignette, body.low-hp #hp-bar { animation: none; }
+    }
     #controls {
       position: fixed;
       left: calc(12px + env(safe-area-inset-left));
@@ -130,28 +163,49 @@
     <main id="field" aria-label="斷水刀戰場"></main>
     <div id="numbers" aria-hidden="true"></div>
     <div id="vignette" aria-hidden="true"></div>
+    <div id="lowhp-vignette" aria-hidden="true" hidden></div>
     <header id="hud" aria-label="戰況">
+      <div class="hp-line"><progress id="hp-bar" aria-label="氣血"></progress><output id="hp"></output></div>
+      <progress id="run-xp-bar" aria-label="修為"></progress>
       <div class="stats">
-        <span>氣血 <progress id="hp-bar" aria-label="氣血"></progress> <output id="hp"></output></span>
+        <output id="run-xp"></output>
         <span>時間 <output id="timer">0:00</output></span>
         <span>擊倒 <output id="kills">0</output></span>
         <span hidden>FPS <output id="fps">—</output></span>
-        <span><output id="run-xp"></output> <progress id="run-xp-bar" aria-label="修為"></progress></span>
       </div>
-      <div id="weapon-hud" class="weapon-hud"></div>
-      <div class="hud-row"><span id="passives"></span><span>精英印記 <output id="elite-tokens">0</output></span></div>
-      <div class="hud-row" id="boss-hud" hidden>頭目 <progress id="boss-bar" aria-label="頭目氣血"></progress> <output id="boss-hp"></output></div>
-      <div id="toast" role="status" hidden></div>
-      <section id="evolution" aria-labelledby="evolution-title" hidden>
-        <h2 id="evolution-title"></h2>
-        <div class="choices"><button type="button" data-route="A"></button><button type="button" data-route="B"></button></div>
-      </section>
+      <div class="gear"><div id="weapon-hud"></div><div id="passives"></div></div>
     </header>
+    <button id="pause-button" type="button" aria-label="暫停" hidden>Ⅱ</button>
+    <div id="boss-hud" hidden>頭目 <progress id="boss-bar" aria-label="頭目氣血"></progress> <output id="boss-hp"></output></div>
+    <div id="toast" role="status" hidden></div>
     <div id="controls">
       <div id="joystick" aria-label="移動搖桿" hidden><div id="joystick-knob"></div></div>
       <footer><span id="controls-hint">WASD / 方向鍵 移動，斷水刀自動朝最後移動方向揮砍</span></footer>
     </div>
-    <div id="level-up" role="dialog" aria-modal="true" aria-labelledby="level-up-title" hidden>
+    <div id="start-screen" class="modal" role="dialog" aria-modal="true" aria-labelledby="start-title">
+      <section>
+        <h1 id="start-title">江湖倖存者</h1>
+        <p>按住畫面拖曳移動，攻擊自動施放</p>
+        <button id="start-button" type="button">開始</button>
+      </section>
+    </div>
+    <div id="pause-panel" class="modal" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+      <section>
+        <h2 id="pause-title">暫停</h2>
+        <small>精英印記 <output id="elite-tokens">0</output></small>
+        <h3>武器</h3><ul id="pause-weapons" class="loadout"></ul>
+        <h3>被動</h3><ul id="pause-passives" class="loadout"></ul>
+        <div class="pause-actions"><button id="resume-button" type="button">繼續</button><button id="pause-restart" type="button">重新開始</button></div>
+      </section>
+    </div>
+    <div id="evolution" class="modal" role="dialog" aria-modal="true" aria-labelledby="evolution-title" hidden>
+      <section>
+        <h2 id="evolution-title"></h2>
+        <p class="lock-warning">整局鎖定 · 消耗 1 精英印記</p>
+        <div class="choices"><button type="button" data-route="A"></button><button type="button" data-route="B"></button></div>
+      </section>
+    </div>
+    <div id="level-up" class="modal" role="dialog" aria-modal="true" aria-labelledby="level-up-title" hidden>
       <section>
         <h2 id="level-up-title"></h2>
         <button type="button"><strong></strong><small></small></button>
@@ -159,7 +213,7 @@
         <button type="button"><strong></strong><small></small></button>
       </section>
     </div>
-    <div id="outcome" role="dialog" aria-labelledby="outcome-title" hidden>
+    <div id="outcome" class="modal" role="dialog" aria-labelledby="outcome-title" hidden>
       <section><h2 id="outcome-title"></h2><p id="outcome-stats"></p><button id="restart" type="button">再來一局</button></section>
     </div>
   </div>

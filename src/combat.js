@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './progression.js';
 
-export function createCombat(scene, enemies, grid, player, damageEnemy) {
+export function createCombat(scene, enemies, grid, player, damageEnemy, createFieldRune = () => null) {
   const c = CONFIG.combat;
   const cap = CONFIG.caps;
   const dartShape = new THREE.BoxGeometry(0.075, 0.075, 0.72);
@@ -29,7 +29,7 @@ export function createCombat(scene, enemies, grid, player, damageEnemy) {
     mesh.add(core);
     mesh.visible = core.visible = false;
     scene.add(mesh);
-    return { mesh, core };
+    return { mesh, core, rune: createFieldRune(mesh) };
   });
 
   const nearby = [];
@@ -150,10 +150,11 @@ export function createCombat(scene, enemies, grid, player, damageEnemy) {
     array.mesh.material = rings.waiting;
     array.mesh.visible = true;
     array.core.visible = false;
+    if (array.rune) array.rune.visible = false;
     array.core.scale.setScalar(c.talismanA.innerRadius);
   }
 
-  function stepArrays(dt) {
+  function stepArrays(dt, lingering) {
     for (const array of arrays) {
       if (!array.mesh.visible) continue;
       const { stats, route, delay, radius, x, z } = array;
@@ -166,6 +167,13 @@ export function createCombat(scene, enemies, grid, player, damageEnemy) {
       array.active = active;
       if (array.age >= close + (burst ? c.talismanB.flash : 0)) {
         array.mesh.visible = false;
+      }
+      if (array.rune) {
+        array.rune.visible = lingering && array.age < close;
+        if (array.rune.visible) {
+          array.rune.rotation.y = array.age * 0.36;
+          array.rune.position.y = 0.12 + Math.sin(array.age * 3) * 0.08;
+        }
       }
       array.core.visible = active && route === 'A';
       array.mesh.geometry = array.age >= close && burst ? coreShape : ringShape;

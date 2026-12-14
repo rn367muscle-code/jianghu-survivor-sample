@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { createEnemy, createEnemyBatch, createPlayer, posePlayer, setEnemyFlash } from './src/figures.js';
 import { createEffects } from './src/effects.js';
-import { CONFIG, bladeCharge, createProgress, damageMultiplier, dartPassiveSpeed, talismanPassiveDuration, formatAffix, resolveAffixes, rollAffixes, weaponStats } from './src/progression.js';
+import { CONFIG, bladeCharge, createProgress, damageMultiplier, formatAffix, resolveAffixes, rollAffixes, weaponStats } from './src/progression.js';
 import { createCombat } from './src/combat.js';
 import { createEnemyGrid } from './src/enemy-grid.js';
 import { createHud } from './src/hud.js';
+import { PASSIVES, PASSIVE_CAP, PASSIVE_SLOTS } from './src/passives.js';
+import { createPassiveFx } from './src/passive-fx.js';
 
 const SPEED = 5.2;
 const SWING_TIME = 0.18;
@@ -87,10 +89,10 @@ document.addEventListener('touchend', event => {
 }, { passive: false });
 
 const renderer = createRenderer();
-if (renderer) startGame(renderer);
+if (renderer) bootGame(renderer);
 else showWebGLFallback();
 
-function startGame(renderer) {
+function bootGame(renderer) {
   let running = true;
   renderer.domElement.addEventListener('webglcontextlost', event => {
     event.preventDefault();
@@ -162,6 +164,13 @@ function startGame(renderer) {
   const weaponIds = Object.keys(weapons);
   for (const id of weaponIds) weapons[id].cadenceRandom = seededRandom(JSON.stringify([runSeed, id, 'cadence']));
   const passives = new Map();
+  const passiveStats = { moveSpeed: SPEED, dodgeChance: 0, damageReduction: 0,
+    critChance: CRIT_CHANCE, critDamage: CRIT_DAMAGE, regenRate: 0, lifestealChance: 0,
+    shieldInterval: Infinity, shieldStrength: 0 };
+  const passiveRandom = seededRandom(JSON.stringify([runSeed, 'passives']));
+  let started = false;
+  let menuOpen = false;
+  let evolutionWeapon = null;
   const run = createProgress();
   let pendingLevels = 0;
   let levelChoices = [];
@@ -171,9 +180,13 @@ function startGame(renderer) {
   const hits = { blade: 0, dart: 0, talisman: 0 };
   const weaponKills = { ...hits };
   const stats = {};
-  const hud = createHud(weapons, passives, (id, route) => evolve(id, route, false), chooseLevelUp);
+  const hud = createHud(weapons, passives, {
+    selectRoute: (id, route) => evolve(id, route, false), selectLevel: chooseLevelUp,
+    start: startGame, pause, resume,
+  });
   const effects = createEffects(scene, document.querySelector('#numbers'), CONFIG.weapons.blade.base.arc, CONFIG.weapons.blade.base.radius);
-  const combat = createCombat(scene, enemies, grid, player.root.position, damageEnemy);
+  const passiveFx = createPassiveFx(scene, !lowDpr && !stressTarget);
+  const combat = createCombat(scene, enemies, grid, player.root.position, damageEnemy, passiveFx.createFieldRune);
 
   const STICK_RADIUS = 52; // Knob travel; the visual base radius is 60px.
   const DEADZONE = 0.08;
@@ -182,7 +195,7 @@ function startGame(renderer) {
   const keys = new Set();
   const moveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']);
   window.addEventListener('keydown', event => {
-    if (moveKeys.has(event.code) && !levelChoices.length) {
+    if (moveKeys.has(event.code) && started && !isPaused() && !dead && !won) {
       event.preventDefault();
       keys.add(event.code);
       if (!joystick.active) showTouchControls(false);
@@ -195,10 +208,16 @@ function startGame(renderer) {
   const keyboardHint = controlsHint.textContent;
   let joystickPointer = null;
   let ghostHint = true;
+  let hintShown = true;
+
+  function dismissHint() {
+    hintShown = false;
+    controlsHint.classList.add('faded');
+  }
 
   function showTouchControls(show) {
     joystickBase.hidden = !show;
-    controlsHint.textContent = show ? '左半邊螢幕按住拖曳移動，斷水刀自動朝最後移動方向揮砍' : keyboardHint;
+    controlsHint.textContent = show ? '按住拖曳移動' : keyboardHint;
     if (show && ghostHint) {
       setBase(76, window.innerHeight - 150, true);
       setKnob(0, 0);
@@ -272,7 +291,7 @@ function startGame(renderer) {
   }
 
   field.addEventListener('pointerdown', event => {
-    if (!running || dead || won || levelChoices.length || event.pointerType !== 'touch' || joystickPointer !== null) return;
+    if (!running || !started || dead || won || isPaused() || event.pointerType !== 'touch' || joystickPointer !== null) return;
     if (event.clientX > window.innerWidth * 0.65 || event.clientY < window.innerHeight * 0.15) return;
     event.preventDefault();
     joystickPointer = event.pointerId;
@@ -360,6 +379,13 @@ function startGame(renderer) {
   let eliteTokens = 0;
   const maxHp = CONFIG.playerHp;
   let hp = maxHp;
+  let shield = 0;
+  let shieldCharge = 0;
+  let undamagedTime = 0;
+  let passiveTime = 0;
+  let regenActive = false;
+  let firstHealAt = -Infinity;
+  let secondHealAt = -Infinity;
   let invincible = Boolean(stressTarget);
   let hurtCooldown = 0;
   let dead = false;
@@ -392,7 +418,8 @@ function startGame(renderer) {
     if (out > 0) {
       lastMoveDir.set(moveX, 0, moveZ * Math.SQRT2).normalize();
     }
-    const targetSpeed = SPEED * out;
+    if (out > 0 && hintShown) dismissHint();
+    const targetSpeed = passiveStats.moveSpeed * out;
     targetVelocity.copy(lastMoveDir).multiplyScalar(targetSpeed);
     const change = targetVelocity.distanceTo(velocity);
     const transition = targetSpeed < velocity.length() ? 0.05 : 0.06;
@@ -435,12 +462,57 @@ function startGame(renderer) {
     return CONFIG.threshold(Math.min(run.level, CONFIG.maxLevel));
   }
 
+  function isPaused() {
+    return menuOpen || levelChoices.length > 0 || evolutionWeapon !== null;
+  }
+
+  function stopMovement() {
+    resetInput();
+    velocity.set(0, 0, 0);
+  }
+
+  function startGame() {
+    if (started || dead || won) return false;
+    started = true;
+    hud.showStart(true);
+    updateSpawns(false);
+    presentLevels();
+    return true;
+  }
+
+  function pause() {
+    if (!started || isPaused() || dead || won) return false;
+    menuOpen = true;
+    stopMovement();
+    syncDialogs();
+    return true;
+  }
+
+  function resume() {
+    if (!menuOpen) return false;
+    menuOpen = false;
+    presentLevels();
+    return true;
+  }
+
+  function syncDialogs() {
+    if (!started || dead || won || menuOpen || levelChoices.length || stressTarget) {
+      evolutionWeapon = null;
+    } else if (!evolutionWeapon || !canEvolve(evolutionWeapon) || eliteTokens < 1) {
+      evolutionWeapon = eliteTokens > 0 ? weaponIds.find(canEvolve) ?? null : null;
+      if (evolutionWeapon) stopMovement();
+    }
+    hud.showStart(started);
+    hud.showPause(menuOpen);
+    hud.showLevel(levelChoices, presentedLevels + 2);
+    hud.showChoice(evolutionWeapon);
+    hud.showPauseButton(started && !isPaused() && !dead && !won);
+  }
+
   function refreshProgress() {
     progressDirty = false;
     killsOutput.value = String(kills);
     hud.progress(eliteTokens, run, runThreshold());
-    hud.showChoice(!levelChoices.length && !dead && !won && eliteTokens > 0
-      ? weaponIds.find(canEvolve) : null);
   }
 
   function grantWeapon(id, announce = true) {
@@ -455,13 +527,34 @@ function startGame(renderer) {
     return true;
   }
 
-  function grantPassive(passive, upgrade = false) {
-    const id = weaponIds.find(id => CONFIG.weapons[id].passive === passive);
-    if (!id || (!upgrade && passives.has(passive))) return false;
-    const level = (passives.get(passive) ?? 0) + 1;
-    passives.set(passive, level);
-    if (weapons[id].owned) recompute(id);
-    hud.toast(`${CONFIG.weapons[id].passiveName} Lv${level}`);
+  function canGrantPassive(id) {
+    return Object.hasOwn(PASSIVES, id)
+      && (passives.get(id) ?? 0) < PASSIVE_CAP
+      && (passives.has(id) || passives.size < PASSIVE_SLOTS);
+  }
+
+  function grantPassive(id) {
+    if (!canGrantPassive(id)) return false;
+    const spec = PASSIVES[id];
+    const level = (passives.get(id) ?? 0) + 1;
+    passives.set(id, level);
+    if (spec.weapon && weapons[spec.weapon].owned) recompute(spec.weapon);
+    if (id === 'regen') passiveStats.regenRate = Math.min(1.5, spec.rate[level]);
+    if (id === 'lifesteal') passiveStats.lifestealChance = spec.chance[level];
+    if (id === 'shield') {
+      passiveStats.shieldInterval = spec.interval[level];
+      passiveStats.shieldStrength = spec.strength[level];
+    }
+    if (id === 'ironskin') passiveStats.damageReduction = Math.min(0.3, spec.reduction[level]);
+    if (id === 'swift') {
+      passiveStats.moveSpeed = SPEED * (1 + Math.min(0.15, spec.speed[level]));
+      passiveStats.dodgeChance = Math.min(0.10, spec.dodge[level]);
+    }
+    if (id === 'crit') {
+      passiveStats.critChance = Math.min(0.30, CRIT_CHANCE + spec.chance[level]);
+      passiveStats.critDamage = Math.min(2.2, CRIT_DAMAGE + spec.multiplier[level]);
+    }
+    hud.toast(`${spec.name} Lv${level}`);
     progressDirty = true;
     return true;
   }
@@ -480,14 +573,6 @@ function startGame(renderer) {
     return { id, kind: 'upgrade', label: `${spec.name} Lv${level}`, detail: changes.join(' · ') };
   }
 
-  function passiveChoice(id, spec) {
-    const level = (passives.get(spec.passive) ?? 0) + 1;
-    const detail = id === 'blade' ? `靜止 ${bladeCharge(level).toFixed(2)} 秒，強化下一刀`
-      : id === 'dart' ? (level === 1 ? '每鏢命中 +1（最多 4 名）' : `鏢速 +${Math.round(dartPassiveSpeed(level) * 100)}%`)
-      : `符陣持續 +${Number(talismanPassiveDuration(level).toFixed(2))} 秒`;
-    return { id: spec.passive, kind: 'passive', label: `${spec.passiveName} Lv${level}`, detail };
-  }
-
   function drawChoices() {
     const pool = [];
     const newWeapons = [];
@@ -495,19 +580,27 @@ function startGame(renderer) {
       const spec = CONFIG.weapons[id];
       if (!weapons[id].owned) {
         const detail = id === 'dart' ? '向最近敵人投擲穿透飛鏢' : '在腳下布置減速傷敵的符陣';
-        newWeapons.push({ id, kind: 'weapon', label: `新武器 · ${spec.name}`, detail });
+        newWeapons.push({ id, kind: 'weapon', label: `新武器 · ${spec.name}`, detail, weight: 2 });
       } else if (weapons[id].level < CONFIG.maxLevel) {
-        pool.push(upgradeChoice(id, spec));
+        pool.push({ ...upgradeChoice(id, spec), weight: 2 });
       }
-      pool.push(passiveChoice(id, spec));
     }
-    const guaranteed = presentedLevels < 2 && newWeapons.length
+    for (const [id, spec] of Object.entries(PASSIVES)) {
+      if (!canGrantPassive(id)) continue;
+      const level = (passives.get(id) ?? 0) + 1;
+      const preferred = spec.weapon && weapons[spec.weapon].owned && !weapons[spec.weapon].evolution;
+      pool.push({ id, kind: 'passive', label: `${spec.name} Lv${level}`, detail: spec.describe(level),
+        weight: preferred ? 2 : 1 });
+    }
+    const choices = presentedLevels < 2 && newWeapons.length
       ? newWeapons.splice(Math.floor(choiceRandom() * newWeapons.length), 1) : [];
     pool.push(...newWeapons);
-    while (guaranteed.length < 3) {
-      guaranteed.push(pool.splice(Math.floor(choiceRandom() * pool.length), 1)[0]);
+    while (choices.length < 3 && pool.length) {
+      let draw = choiceRandom() * pool.reduce((total, entry) => total + entry.weight, 0);
+      const index = pool.findIndex(entry => (draw -= entry.weight) < 0);
+      choices.push(pool.splice(index, 1)[0]);
     }
-    return guaranteed;
+    return choices;
   }
 
   function applyLevelChoice(index) {
@@ -516,29 +609,40 @@ function startGame(renderer) {
     presentedLevels++;
     pendingLevels--;
     if (choice.kind === 'weapon') grantWeapon(choice.id);
-    else if (choice.kind === 'passive') grantPassive(choice.id, true);
+    else if (choice.kind === 'passive') grantPassive(choice.id);
     else {
       const weapon = weapons[choice.id];
       weapon.level++;
+      progressDirty = true;
       recompute(choice.id);
       hud.toast(choice.label);
     }
   }
 
   function presentLevels() {
-    if (dead || won) return;
-    for (let picks = 0; pendingLevels && picks < 32; picks++) {
-      if (!levelChoices.length) levelChoices = drawChoices();
-      if (!autoPick) {
-        resetInput();
-        velocity.set(0, 0, 0);
-        hud.showLevel(levelChoices, presentedLevels + 2);
-        break;
+    if (started && !dead && !won && !menuOpen && !evolutionWeapon) {
+      for (let picks = 0; pendingLevels && picks < 32; picks++) {
+        if (!levelChoices.length) {
+          levelChoices = drawChoices();
+          if (!levelChoices.length) {
+            presentedLevels += pendingLevels;
+            pendingLevels = 0;
+            break;
+          }
+          if (!autoPick) stopMovement();
+        }
+        if (!autoPick) break;
+        applyLevelChoice(0);
       }
-      applyLevelChoice(0);
     }
-    if (!levelChoices.length) hud.showLevel(levelChoices);
     if (progressDirty) refreshProgress();
+    syncDialogs();
+  }
+
+  function refreshAfterHook() {
+    // Debug grants can change eligibility while a card is already on screen.
+    if (levelChoices.length) levelChoices = drawChoices();
+    presentLevels();
   }
 
   function chooseLevelUp(index) {
@@ -562,12 +666,27 @@ function startGame(renderer) {
     weapon.evolution = route;
     recompute(id);
     hud.toast(`進化 · ${CONFIG.weapons[id].routes[route]}`);
-    refreshProgress();
+    if (evolutionWeapon === id) evolutionWeapon = null;
+    progressDirty = true;
+    presentLevels();
     return true;
+  }
+
+  function healOnKills(count) {
+    if (!passiveStats.lifestealChance || hp >= maxHp || secondHealAt > passiveTime - 1) return;
+    for (let i = 0; i < count; i++) {
+      if (passiveRandom() >= passiveStats.lifestealChance) continue;
+      secondHealAt = firstHealAt;
+      firstHealAt = passiveTime;
+      setHp(hp + 1);
+      passiveFx.trigger('lifesteal', position);
+      if (hp >= maxHp || secondHealAt > passiveTime - 1) break;
+    }
   }
 
   function recordKills(count, type, id = 'blade') {
     kills += count;
+    healOnKills(count);
     weaponKills[id] += count;
     if (type === 'elite') eliteTokens += count;
     const amount = CONFIG.xp[type] * count;
@@ -677,20 +796,60 @@ function startGame(renderer) {
   function endRun(victory) {
     won = victory;
     dead = !victory;
-    resetInput();
-    velocity.set(0, 0, 0);
+    stopMovement();
     levelChoices = [];
-    hud.showLevel(levelChoices);
-    refreshProgress();
+    menuOpen = false;
+    presentLevels();
     hud.end(victory, time, kills);
   }
 
   function setHp(value) {
     if (!Number.isFinite(value) || dead || won) return hp;
     hp = THREE.MathUtils.clamp(value, 0, maxHp);
+    if (hp >= maxHp || hp <= 0) regenActive = false;
     if (hp === 0) endRun(false);
     hud.vitals(hp, maxHp, time, boss);
     return hp;
+  }
+
+  // Debug hits bypass contact i-frames and invincibility, but share mitigation.
+  function damagePlayer(amount, debug = false) {
+    if (!Number.isFinite(amount) || amount <= 0 || dead || won || (!debug && (invincible || hurtCooldown > 0))) return hp;
+    if (!debug) hurtCooldown = CONFIG.iFrames;
+    if (passiveStats.dodgeChance && velocity.lengthSq() > 0 && passiveRandom() < passiveStats.dodgeChance) {
+      passiveFx.trigger('dodge', position, velocity);
+      return hp;
+    }
+    if (passiveStats.damageReduction > 0) {
+      amount *= 1 - passiveStats.damageReduction;
+      passiveFx.trigger('ironskin', position);
+    }
+    if (shield > 0) {
+      const absorbed = Math.min(shield, amount);
+      shield -= absorbed;
+      amount -= absorbed;
+      if (shield === 0) passiveFx.trigger('shatter', position);
+    }
+    if (amount <= 0) return hp;
+    touchFlash = 0.55;
+    undamagedTime = 0;
+    regenActive = false;
+    return setHp(hp - amount);
+  }
+
+  function stepPassives(dt) {
+    if (!shield && passiveStats.shieldStrength > 0) {
+      shieldCharge += dt;
+      if (shieldCharge >= passiveStats.shieldInterval) {
+        shield = passiveStats.shieldStrength;
+        shieldCharge = 0;
+      }
+    }
+    const healingDt = Math.min(dt, Math.max(0, undamagedTime + dt - 3));
+    undamagedTime += dt;
+    regenActive = healingDt > 0 && hp < maxHp && passiveStats.regenRate > 0;
+    if (regenActive) hp = Math.min(maxHp, hp + passiveStats.regenRate * healingDt);
+    if (hp >= maxHp) regenActive = false;
   }
 
   const neighbors = [];
@@ -718,9 +877,7 @@ function startGame(renderer) {
         const aim = Math.atan2(x, z);
         enemy.root.rotation.y += angleDelta(enemy.root.rotation.y, aim) * turn;
       } else if (!invincible && hurtCooldown === 0) {
-        touchFlash = 0.55;
-        hurtCooldown = CONFIG.iFrames;
-        setHp(hp - CONFIG.enemies[enemy.type].contact);
+        damagePlayer(CONFIG.enemies[enemy.type].contact);
         if (dead) return;
       }
       const reach = 0.95;
@@ -758,8 +915,8 @@ function startGame(renderer) {
   function damageEnemy(enemy, damage, id, dx, dz, heavy = false, debugKill = false) {
     if (enemy.hp <= 0 || dead || won) return;
     hits[id]++;
-    const crit = !debugKill && critRandom() < CRIT_CHANCE;
-    if (crit) damage *= CRIT_DAMAGE;
+    const crit = !debugKill && critRandom() < passiveStats.critChance;
+    if (crit) damage *= passiveStats.critDamage;
     enemy.hp = Math.max(0, enemy.hp - damage);
     const at = enemy.root.position;
     const killed = enemy.hp === 0;
@@ -934,10 +1091,12 @@ function startGame(renderer) {
 
   function simulate(dt) {
     time += dt;
+    passiveTime += dt;
+    stepPassives(dt);
     updateSpawns(true);
     touchFlash = Math.max(0, touchFlash - dt * 0.78);
     for (const enemy of enemies) enemy.rawSlow = 0;
-    combat.stepArrays(dt);
+    combat.stepArrays(dt, passives.has('liuhen'));
     if (won || (!autoPick && pendingLevels)) return;
     moveEnemies(dt);
     if (dead) return;
@@ -946,8 +1105,8 @@ function startGame(renderer) {
   }
 
   grantWeapon('blade', false);
-  updateSpawns(false);
-  refreshProgress();
+  if (params.get('autostart') === '1' || stressTarget) startGame();
+  else presentLevels();
   hud.vitals(hp, maxHp, time, boss);
 
   function draw(dt, movementDt) {
@@ -1007,8 +1166,8 @@ function startGame(renderer) {
     previousTime = now;
     frameMs = elapsed * 1000;
     const dt = Math.min(elapsed, 0.06);
-    visualTime += elapsed;
-    const paused = dead || won || levelChoices.length > 0;
+    const paused = !started || dead || won || isPaused();
+    if (!paused) visualTime += elapsed;
     const movementDt = paused ? 0 : dt * timeScale;
     if (movementDt > 0) movePlayer(movementDt);
     const stopped = paused ? 0 : Math.min(hitstop, dt);
@@ -1020,12 +1179,14 @@ function startGame(renderer) {
       remaining -= step;
       if (hitstop > 0) break;
     }
-    if (!dead && !won && ((pendingLevels && !levelChoices.length) || progressDirty)) presentLevels();
-    if (stressTarget && enemyCount < stressTarget) updateSpawns(true);
+    if (progressDirty || (!paused && pendingLevels && !levelChoices.length)) presentLevels();
+    if (time >= 5 && hintShown) dismissHint();
+    if (!paused && stressTarget && enemyCount < stressTarget) updateSpawns(true);
     updateHeroPose();
-    effects.step(dt, swingProgress(slashAge / SWING_TIME));
+    effects.step(paused ? 0 : dt, swingProgress(slashAge / SWING_TIME));
+    passiveFx.step(paused ? 0 : dt, visualTime, position, regenActive, shield > 0, chargeTime > 0 || charged);
     hud.vitals(hp, maxHp, time, boss);
-    draw(dt, movementDt);
+    draw(paused ? 0 : dt, movementDt);
 
     while (frameCount && (frameCount === frameTimes.length || frameSum - frameTimes[frameStart] + elapsed >= 2)) {
       frameSum -= frameTimes[frameStart];
@@ -1042,6 +1203,17 @@ function startGame(renderer) {
   }
 
   window.__game = {
+    startGame,
+    isStarted: () => started,
+    pause,
+    resume,
+    isPaused,
+    getPassives: () => Array.from(passives, ([id, level]) => ({ id, name: PASSIVES[id].name, level })),
+    getHp: () => ({ hp, maxHp, shield }),
+    damagePlayer: amount => damagePlayer(amount, true),
+    getEvolutionPrompt: () => ({ open: Boolean(evolutionWeapon), weapon: evolutionWeapon,
+      routes: evolutionWeapon ? { ...CONFIG.weapons[evolutionWeapon].routes } : {} }),
+    getFx: passiveFx.getFx,
     getProgress,
     addKills(count, type = 'zako') {
       const knownType = Object.prototype.hasOwnProperty.call(CONFIG.xp, type);
@@ -1055,7 +1227,7 @@ function startGame(renderer) {
       return getProgress();
     },
     getLevelUp: () => ({ open: levelChoices.length > 0,
-      choices: levelChoices.map(({ id, kind, label }) => ({ id, kind, label })) }),
+      choices: levelChoices.map(({ id, kind, label, detail }) => ({ id, kind, label, detail })) }),
     chooseLevelUp,
     setAutoPick(value) {
       autoPick = Boolean(value);
@@ -1065,12 +1237,12 @@ function startGame(renderer) {
     getPerf,
     grantWeapon(id) {
       const granted = grantWeapon(id);
-      if (granted) refreshProgress();
+      if (granted) refreshAfterHook();
       return granted;
     },
     grantPassive(id) {
       const granted = grantPassive(id);
-      if (granted) refreshProgress();
+      if (granted) refreshAfterHook();
       return granted;
     },
     setLevel(id, level) {
@@ -1078,7 +1250,8 @@ function startGame(renderer) {
       grantWeapon(id);
       Object.assign(weapons[id], { level, xp: 0 });
       recompute(id);
-      refreshProgress();
+      progressDirty = true;
+      refreshAfterHook();
       return true;
     },
     forceElite: () => spawnEnemy('elite', position.x + 4, position.z - 1),
@@ -1086,7 +1259,8 @@ function startGame(renderer) {
     grantEliteToken(count = 1) {
       if (!Number.isSafeInteger(count) || count < 0) return false;
       eliteTokens += count;
-      refreshProgress();
+      progressDirty = true;
+      presentLevels();
       return eliteTokens;
     },
     chooseEvolution: (id, route) => evolve(id, route, true),
@@ -1110,7 +1284,7 @@ function startGame(renderer) {
       return { id, type, hp, maxHp, speed, baseSpeed, slow, speedFactor: 1 - slow, x, z };
     }),
     getArrays: combat.getArrays,
-    getStats: () => ({ hits: { ...hits }, kills: { ...weaponKills } }),
+    getStats: () => ({ hits: { ...hits }, kills: { ...weaponKills }, ...passiveStats }),
     setInvincible(value) { invincible = Boolean(stressTarget) || Boolean(value); },
     spawnEnemy,
     setHp,
