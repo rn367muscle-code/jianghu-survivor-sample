@@ -86,21 +86,21 @@ export function createPassiveFx(scene, enabled) {
         float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), normalize(vToEye))), 2.3);
         float etched = texture2D(emboss, vBellUv * vec2(8.0, 2.0)).a;
         float shimmer = 0.5 + 0.5 * sin(time * 2.3 - vBellUv.y * 7.0);
-        vec3 gold = mix(vec3(0.86, 0.43, 0.11), vec3(1.0, 0.86, 0.43), fresnel);
-        float alpha = 0.20 + 0.12 * fresnel + 0.045 * etched + 0.025 * shimmer + 0.29 * energy;
+        vec3 gold = mix(vec3(1.0, 0.56, 0.06), vec3(1.0, 0.86, 0.32), fresnel) * (1.0 + 0.6 * fresnel * fresnel);
+        float alpha = 0.60 + 0.30 * fresnel + 0.06 * etched + 0.05 * shimmer + 0.20 * energy;
         gl_FragColor = vec4(gold, alpha * appear);
         #include <colorspace_fragment>
       }
     `,
   });
   const shell = new THREE.Mesh(new THREE.LatheGeometry(profile, 16), bronze);
-  const handleMaterial = material(0xffcc77, 0.62);
+  const handleMaterial = material(0xffe08a, 0.78);
   const handle = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.025, 5, 12), handleMaterial);
   handle.position.y = 1.99;
   handle.rotation.y = 0.45;
   shield.add(shell, handle);
 
-  const ripple = ring(0xffcf76, 0.8);
+  const ripple = ring(0xffe08a, 0.9);
   ripple.visible = false;
   scene.add(ripple);
   const shards = group();
@@ -267,7 +267,7 @@ export function createPassiveFx(scene, enabled) {
         bronze.uniforms.time.value = time;
         bronze.uniforms.energy.value = decay;
         bronze.uniforms.appear.value = 1 - descending ** 2;
-        handleMaterial.opacity = (0.62 + decay * 0.24) * bronze.uniforms.appear.value;
+        handleMaterial.opacity = (0.78 + decay * 0.2) * bronze.uniforms.appear.value;
       }
       if (shards.visible) {
         breakLife = Math.max(0, breakLife - dt);
