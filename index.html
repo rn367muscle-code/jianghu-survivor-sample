@@ -262,9 +262,163 @@
     }
     .damage.kill { color: #ff9a78; }
     .damage.crit { color: #fff06a; font-size: 25px; }
-  </style>
+
+    /* ================= STEP 3：關鍵時刻 ================= */
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .seal-stamp {
+      display: grid; place-items: center; box-sizing: border-box; font: 800 17px/1 var(--serif); font-style: normal; color: #fbeedd;
+      background: var(--noise), linear-gradient(#d2352b, #9c211a); border-radius: 3px 2px 4px 2px; transform: rotate(5deg);
+      box-shadow: inset 0 0 0 1px #fbeedd99, 0 2px 4px #0006; text-shadow: 0 0 1px #5a0f0b;
+    }
+
+    /* --- 開始畫面：水墨山景 --- */
+    #start-screen {
+      overflow: hidden; padding: 0; place-items: stretch;
+      background: radial-gradient(ellipse at 50% 30%, #f7eed7, #eadcb6 55%, #d8c595 100%);
+    }
+    #start-screen .scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #start-screen .mist {
+      position: absolute; left: -60%; width: 220%; height: 150px; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 50%, #f7eed7e6, #f7eed700 70%);
+      animation: drift 38s ease-in-out infinite alternate; opacity: .9;
+    }
+    #start-screen .m1 { top: 49%; }
+    #start-screen .m2 { top: 63%; height: 120px; animation-duration: 52s; animation-direction: alternate-reverse; opacity: .7; }
+    @keyframes drift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
+    .calm #start-screen .mist { animation: none; }
+    #start-screen > section {
+      position: relative; width: 100%; max-width: none; height: 100%; max-height: none; box-sizing: border-box; overflow: hidden;
+      display: flex; flex-direction: column; align-items: center; padding: calc(10vh + env(safe-area-inset-top)) 16px calc(11vh + env(safe-area-inset-bottom));
+      background: none; border: 0; box-shadow: none; border-radius: 0;
+    }
+    #start-screen > section::before { display: none; }
+    #start-screen .title-wrap { position: relative; padding: 18px 8px 22px; }
+    #start-screen .title-wrap::before {
+      content: ""; position: absolute; inset: -4px -10px; z-index: 0;
+      background: radial-gradient(ellipse at 50% 55%, #f7eed7f0 0, #f7eed7b0 45%, transparent 72%);
+    }
+    #start-screen h1 {
+      position: relative; z-index: 1; margin: 0; padding: 0; font-size: clamp(46px, 15.4vw, 66px); font-weight: 900; line-height: 1.1;
+      letter-spacing: .04em; text-indent: .04em; color: #14100d; white-space: nowrap;
+      -webkit-text-stroke: 1.2px #14100d; filter: url(#rough);
+      text-shadow: 3px 3px 0 #b8872e55, 0 0 14px #f7eed7;
+      background: none;
+    }
+    #start-screen .title-wrap::after {
+      content: ""; position: absolute; z-index: 1; left: 6%; right: 8%; bottom: 8px; height: 7px;
+      background: linear-gradient(90deg, transparent, #14100d 8%, #14100dcc 70%, transparent);
+      clip-path: polygon(0 55%, 8% 20%, 30% 40%, 55% 10%, 80% 45%, 100% 60%, 82% 90%, 50% 70%, 22% 100%);
+    }
+    #start-screen .seal-stamp { position: absolute; z-index: 2; right: 2px; bottom: -20px; width: 28px; height: 46px; font-size: 14px; writing-mode: vertical-rl; letter-spacing: .12em; }
+    #start-screen p { position: relative; z-index: 1; margin: 22px 0 0; color: #3b2e23; font-size: 15px; font-weight: 700; text-shadow: 0 0 8px #f7eed7, 0 0 3px #f7eed7; }
+    #start-button { margin-top: auto; position: relative; z-index: 2; min-width: 200px; min-height: 58px; font-size: 22px; letter-spacing: .5em; text-indent: .5em; }
+
+    /* --- 魔王來襲 --- */
+    #boss-card {
+      position: fixed; left: 50%; top: 31%; width: min(92vw, 360px); aspect-ratio: 9 / 5; transform: translate(-50%, -50%);
+      display: grid; place-items: center; pointer-events: none; z-index: 5; animation: bossCard 1.8s cubic-bezier(.2, .8, .2, 1) forwards;
+    }
+    #boss-card .splash { position: absolute; inset: 0; width: 100%; height: 100%; filter: url(#rough) drop-shadow(0 8px 14px #000a); }
+    #boss-card .card-text { position: relative; display: grid; justify-items: center; gap: 2px; }
+    #boss-card strong { font: 900 54px/1.1 var(--serif); letter-spacing: .12em; text-indent: .12em; color: #f7eed7; text-shadow: 0 0 10px #b3261e, 0 3px 0 #7a1510; }
+    #boss-card #boss-card-name { font: 700 17px/1.3 var(--serif); letter-spacing: .5em; text-indent: .5em; color: #e9b950; }
+    #boss-card .seal-stamp { position: absolute; right: 8%; bottom: 6%; width: 30px; height: 30px; }
+    @keyframes bossCard {
+      0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2) rotate(-4deg); }
+      14% { opacity: 1; transform: translate(-50%, -50%) scale(.96) rotate(0); }
+      22% { transform: translate(-50%, -50%) scale(1.03); }
+      30%, 78% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -54%) scale(1.06); }
+    }
+    #ink-edge {
+      position: fixed; inset: 0; pointer-events: none; z-index: 4; animation: inkEdge 1.5s ease-out forwards;
+      background: radial-gradient(ellipse at center, transparent 42%, #14100dcc 100%);
+    }
+    @keyframes inkEdge { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+    #field.shake { animation: fieldShake .45s linear; }
+    @keyframes fieldShake {
+      0%, 100% { transform: translate(0, 0); } 15% { transform: translate(-6px, 3px); } 30% { transform: translate(5px, -4px); }
+      45% { transform: translate(-4px, -3px); } 60% { transform: translate(3px, 4px); } 80% { transform: translate(-2px, 1px); }
+    }
+    #elite-alert {
+      position: fixed; left: 50%; top: calc(98px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 3; pointer-events: none;
+      display: flex; align-items: center; gap: 8px; padding: 4px 16px 4px 5px; color: #f7eed7; font: 800 17px/1.2 var(--serif); letter-spacing: .25em;
+      background: var(--noise), linear-gradient(#3a2a52, #1b1226); border: 2px solid #14100d; border-radius: 3px 8px 3px 8px;
+      box-shadow: 0 3px 10px #000a, inset 0 0 0 1px #b8872e88; animation: eliteIn 1.6s ease-out forwards;
+    }
+    #elite-alert i { display: grid; place-items: center; width: 24px; height: 24px; font-style: normal; font-size: 15px; background: #6b3fa0; border-radius: 3px; box-shadow: inset 0 0 0 1px #f7eed799; }
+    @keyframes eliteIn { 0% { opacity: 0; transform: translate(-50%, -14px); } 12%, 75% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -4px); } }
+    @media (prefers-reduced-motion: reduce) { #field.shake { animation: none; } #start-screen .mist { animation: none; } }
+
+    /* --- 魔王血條：粗毛筆 --- */
+    #boss-hud {
+      top: calc(82px + env(safe-area-inset-top)); display: grid; gap: 3px; width: min(86vw, 320px); max-width: none; padding: 5px 12px 7px;
+      justify-items: stretch; box-sizing: border-box;
+    }
+    #boss-hud .boss-row { display: flex; align-items: baseline; gap: 8px; }
+    #boss-hud small { font-size: 12px; color: var(--seal); font-weight: 800; letter-spacing: .15em; }
+    #boss-hud #boss-name { font-size: 17px; letter-spacing: .25em; font-weight: 900; }
+    #boss-hud #boss-hp { margin-left: auto; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    #boss-bar {
+      width: 100%; height: 12px; accent-color: #a8261f;
+      clip-path: polygon(0 28%, 1% 0, 99% 8%, 100% 42%, 98.8% 100%, 1.4% 92%, 0 62%);
+    }
+    #boss-bar::-webkit-progress-bar { background: var(--noise), linear-gradient(#3b2e23, #14100d); box-shadow: inset 0 0 0 1px #0008; }
+    #boss-bar::-webkit-progress-value { background: var(--bristle), linear-gradient(#e8b04f, #c8431f 55%, #8e1b17); }
+    #boss-bar::-moz-progress-bar { background: var(--bristle), linear-gradient(#e8b04f, #c8431f 55%, #8e1b17); }
+    #boss-hud:not([hidden]) ~ #toast { top: calc(140px + env(safe-area-inset-top)); }
+    #boss-hud:not([hidden]) ~ #elite-alert { top: calc(140px + env(safe-area-inset-top)); }
+
+    /* --- 戰報卷軸 --- */
+    #outcome { background: radial-gradient(ellipse at 50% 40%, #1b1612a8, #0a0705ee); }
+    #outcome > section.scroll {
+      width: min(100%, 352px); padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none;
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: 100%;
+    }
+    #outcome > section.scroll::before { top: 36px; right: 24px; z-index: 2; }
+    .roller {
+      position: relative; display: block; height: 20px; margin: 0 -8px; border-radius: 10px; z-index: 3;
+      background: linear-gradient(#8a5a33 0, #5a3a22 35%, #3a2414 70%, #22140a 100%);
+      box-shadow: 0 3px 8px #000b, inset 0 1px 0 #c79862aa;
+    }
+    .roller::before, .roller::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 14px; border-radius: 50%; background: radial-gradient(circle at 40% 40%, #e3c277, #8f6a22 70%); box-shadow: 0 1px 3px #000a; }
+    .roller::before { left: -4px; } .roller::after { right: -4px; }
+    .sheet {
+      box-sizing: border-box; min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-y;
+      padding: 14px 18px 18px; background: var(--paper-bg); color: var(--ink);
+      border-inline: 1px solid #5a463299; box-shadow: inset 0 0 40px #b8872e40;
+      max-height: 0; animation: unroll 1s cubic-bezier(.3, .7, .2, 1) .1s forwards;
+    }
+    .sheet::-webkit-scrollbar { display: none; }
+    @keyframes unroll { from { max-height: 0; opacity: .4; } to { max-height: calc(100dvh - 24px - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); opacity: 1; } }
+    #outcome .sheet h2 {
+      margin: 4px 0 8px; padding: 0; text-align: center; font-size: 46px; font-weight: 900; letter-spacing: .3em; text-indent: .3em; line-height: 1.15;
+      -webkit-text-stroke: 1px currentColor; filter: url(#rough); background: none; color: var(--ink);
+      text-shadow: 2px 2px 0 #b8872e66;
+    }
+    #outcome[data-result="lose"] .sheet h2 { color: var(--seal); text-shadow: 2px 2px 0 #1b161233; }
+    #outcome h3 { margin: 8px 0 2px; font-size: 14px; color: var(--seal); letter-spacing: .3em; }
+    .rows { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 4px; padding: 6px 0; border-block: 1px dashed #5a463299; text-align: center; }
+    .rows div { display: grid; gap: 1px; }
+    .rows dt { font-size: 12px; color: var(--ink-soft); font-weight: 700; letter-spacing: .15em; }
+    .rows dd { margin: 0; font-size: 20px; font-weight: 900; font-variant-numeric: tabular-nums; }
+    #outcome .loadout { text-align: left; }
+    #outcome .loadout li { padding: 4px 0 4px 8px; gap: 8px; }
+    #outcome .loadout .ic { width: 34px; height: 34px; }
+    #outcome .loadout strong { font-size: 15px; }
+    #outcome .loadout small { font-size: 13px; }
+    #outcome .loadout small.evo { color: #8a5f14; font-weight: 800; }
+    #outcome .loadout.two { display: grid; grid-template-columns: 1fr 1fr; column-gap: 8px; }
+    #outcome .loadout.two li { border-left-width: 3px; padding-left: 6px; gap: 6px; }
+    #outcome .loadout.two .ic { width: 30px; height: 30px; }
+    #outcome .loadout.two strong { font-size: 13px; }
+    #outcome .loadout small:empty { display: none; }
+    #outcome .loadout .none { display: block; color: var(--ink-soft); font-size: 13px; padding: 4px 0; }
+    #restart { display: block; width: 100%; min-width: 200px; min-height: 58px; margin: 14px auto 0; font-size: 20px; letter-spacing: .4em; text-indent: .4em; }
+    </style>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><filter id="rough" x="-5%" y="-10%" width="110%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="3.2"/></filter></svg>
   <div id="game">
     <main id="field" aria-label="斷水刀戰場"></main>
     <div id="numbers" aria-hidden="true"></div>
@@ -282,15 +436,36 @@
       <div class="gear"><div id="weapon-hud"></div><div id="passives"></div></div>
     </header>
     <button id="pause-button" type="button" aria-label="暫停" hidden>Ⅱ</button>
-    <div id="boss-hud" hidden>頭目 <progress id="boss-bar" aria-label="頭目氣血"></progress> <output id="boss-hp"></output></div>
+    <div id="boss-hud" hidden><div class="boss-row"><small>頭目</small><b id="boss-name">黑風寨主</b><output id="boss-hp"></output></div><progress id="boss-bar" aria-label="頭目氣血"></progress></div>
     <div id="toast" role="status" hidden></div>
+    <div id="elite-alert" aria-hidden="true" hidden><i>精</i><span>精英現身</span></div>
+    <div id="ink-edge" aria-hidden="true" hidden></div>
+    <div id="boss-card" aria-hidden="true" hidden>
+      <svg class="splash" viewBox="0 0 360 200" preserveAspectRatio="none"><path d="M12 108C6 80 40 58 70 66C80 38 128 26 150 46C170 14 224 10 244 40C272 20 318 36 322 70C350 76 358 108 338 126C352 150 322 178 292 168C276 192 228 196 208 176C186 198 138 196 124 172C96 190 52 176 52 150C22 148 6 128 12 108Z" fill="#1b1612"/><path d="M40 100C50 70 110 56 180 60C250 56 310 70 322 104" fill="none" stroke="#f4ead0" stroke-width="1.5" opacity=".25"/><circle cx="26" cy="168" r="6" fill="#1b1612"/><circle cx="344" cy="30" r="5" fill="#1b1612"/><circle cx="14" cy="38" r="3.4" fill="#1b1612"/><circle cx="352" cy="170" r="3" fill="#1b1612"/></svg>
+      <div class="card-text"><strong>魔王來襲</strong><span id="boss-card-name">黑風寨主</span></div>
+      <i class="seal-stamp">戰</i>
+    </div>
     <div id="controls">
       <div id="joystick" aria-label="移動搖桿" hidden><div id="joystick-knob"></div></div>
       <footer><span id="controls-hint">WASD / 方向鍵 移動，斷水刀自動朝最後移動方向揮砍</span></footer>
     </div>
     <div id="start-screen" class="modal" role="dialog" aria-modal="true" aria-labelledby="start-title">
+      <svg class="scene" viewBox="0 0 390 800" preserveAspectRatio="xMidYMax slice" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="gFar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1612" stop-opacity=".30"/><stop offset="1" stop-color="#1b1612" stop-opacity=".04"/></linearGradient>
+          <linearGradient id="gMid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1612" stop-opacity=".50"/><stop offset="1" stop-color="#1b1612" stop-opacity=".10"/></linearGradient>
+          <linearGradient id="gNear" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1612" stop-opacity=".88"/><stop offset="1" stop-color="#1b1612" stop-opacity=".97"/></linearGradient>
+        </defs>
+        <circle cx="268" cy="352" r="50" fill="#b3261e" opacity=".82"/>
+        <path d="M70 128q6-7 12 0q6-7 12 0M110 96q5-6 10 0q5-6 10 0M300 150q5-6 10 0q5-6 10 0" fill="none" stroke="#1b1612" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>
+        <path d="M0 470L0 590L390 590L390 440C360 420 345 395 320 380C300 400 285 430 260 440C235 405 215 365 190 340C170 370 150 410 120 430C90 410 55 420 0 470Z" fill="url(#gFar)"/>
+        <path d="M0 560C40 520 70 480 105 470C135 500 160 540 205 520C245 490 270 450 300 440C330 470 360 520 390 540L390 720L0 720Z" fill="url(#gMid)"/>
+        <path d="M0 668C30 630 60 606 95 620C130 594 165 608 190 655C225 636 270 616 300 640C335 616 370 626 390 654L390 800L0 800Z" fill="url(#gNear)"/>
+        <g fill="#1b1612" opacity=".85"><path d="M52 578l-9 22h18zM52 590l-11 24h22zM52 604l-13 26h26z"/><path d="M324 604l-8 20h16zM324 614l-10 22h20zM324 628l-12 24h24z"/><path d="M96 596l-6 15h12zM96 604l-8 16h16z"/></g>
+      </svg>
+      <div class="mist m1"></div><div class="mist m2"></div>
       <section data-seal="江湖">
-        <h1 id="start-title">江湖倖存者</h1>
+        <div class="title-wrap"><h1 id="start-title">江湖倖存者</h1><i class="seal-stamp" aria-hidden="true">江湖</i></div>
         <p>按住畫面拖曳移動，攻擊自動施放</p>
         <button id="start-button" type="button">開始</button>
       </section>
@@ -320,7 +495,18 @@
       </section>
     </div>
     <div id="outcome" class="modal" role="dialog" aria-labelledby="outcome-title" hidden>
-      <section data-seal="戰"><h2 id="outcome-title"></h2><p id="outcome-stats"></p><button id="restart" type="button">再來一局</button></section>
+      <section data-seal="戰" class="scroll">
+        <i class="roller" aria-hidden="true"></i>
+        <div class="sheet">
+          <h2 id="outcome-title"></h2>
+          <p id="outcome-stats" class="sr"></p>
+          <dl id="outcome-rows" class="rows"></dl>
+          <h3>武器</h3><ul id="outcome-weapons" class="loadout"></ul>
+          <h3>被動</h3><ul id="outcome-passives" class="loadout two"></ul>
+          <button id="restart" type="button">再來一局</button>
+        </div>
+        <i class="roller" aria-hidden="true"></i>
+      </section>
     </div>
   </div>
   <div id="webgl-fallback" role="alert" hidden>

@@ -790,6 +790,7 @@ function bootGame(renderer) {
       bossSpawned = true;
       hud.vitals(hp, maxHp, time, boss);
     }
+    if (type === 'boss' || type === 'elite') hud.announce(type);
     return enemy.id;
   }
 

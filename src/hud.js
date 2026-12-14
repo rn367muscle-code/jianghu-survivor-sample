@@ -61,6 +61,7 @@ function loadoutLine(label, detail, iconId, route, tone) {
 
 export function createHud(weapons, passives, actions) {
   installIcons();
+  if (/[?&](lowdpr=1|stress=)/.test(location.search)) document.documentElement.classList.add('calm');
   const find = selector => document.querySelector(selector);
   const grid = find('#weapon-hud');
   const passiveRow = find('#passives');
@@ -87,6 +88,27 @@ export function createHud(weapons, passives, actions) {
   const tokenCount = find('#elite-tokens');
   const pausePassives = find('#pause-passives');
   const outcome = find('#outcome');
+  const field = find('#field');
+  const bossCard = find('#boss-card');
+  const inkEdge = find('#ink-edge');
+  const eliteAlert = find('#elite-alert');
+  const timers = new Map();
+  let lastLevel = 1;
+
+  // 重新播放一次性動畫並在 ms 後隱藏（不影響遊戲進行）
+  function flash(el, ms) {
+    clearTimeout(timers.get(el));
+    el.hidden = true;
+    void el.offsetWidth;
+    el.hidden = false;
+    timers.set(el, setTimeout(() => { el.hidden = true; }, ms));
+  }
+  function shakeField() {
+    field.classList.remove('shake');
+    void field.offsetWidth;
+    field.classList.add('shake');
+    setTimeout(() => field.classList.remove('shake'), 480);
+  }
   let shownLevels;
   let offered;
   let toastTimer;
@@ -151,6 +173,7 @@ export function createHud(weapons, passives, actions) {
       pausePanel.hidden = !open;
     },
     progress(tokens, run, threshold) {
+      lastLevel = run.level;
       xp.value = `境界 ${run.level}`;
       xpBar.max = threshold;
       xpBar.value = run.xp;
@@ -204,11 +227,48 @@ export function createHud(weapons, passives, actions) {
         previousBossHp = boss?.hp;
       }
     },
+    announce(type) {
+      if (type === 'boss') {
+        flash(bossCard, 1800);
+        flash(inkEdge, 1500);
+        shakeField();
+      } else if (type === 'elite') {
+        flash(eliteAlert, 1600);
+      }
+    },
     end(won, time, kills) {
       outcome.hidden = false;
       outcome.dataset.result = won ? 'win' : 'lose';
       find('#outcome-title').textContent = won ? '勝利' : '身亡';
       find('#outcome-stats').textContent = `存活 ${clockLabel(time)} · 擊倒 ${kills}`;
+      const row = (label, value) => {
+        const item = document.createElement('div');
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        item.append(dt, dd);
+        return item;
+      };
+      find('#outcome-rows').replaceChildren(row('存活時間', clockLabel(time)), row('擊倒', String(kills)), row('境界', String(lastLevel)));
+      const owned = Object.entries(weapons).filter(([, weapon]) => weapon.owned);
+      find('#outcome-weapons').replaceChildren(...owned.map(([id, weapon]) => {
+        const spec = CONFIG.weapons[id];
+        const line = loadoutLine(`${spec.name} Lv${weapon.level}`,
+          weapon.evolution ? `進化 · ${weapon.evolution} ${spec.routes[weapon.evolution]}` : '未進化',
+          id, weapon.evolution, weapon.evolution ? 'evolved' : 'weapon');
+        if (weapon.evolution) line.querySelector('small').classList.add('evo');
+        return line;
+      }));
+      const learned = Array.from(passives, ([id, level]) =>
+        loadoutLine(`${PASSIVES[id].name} Lv${level}`, '', id, null, 'passive'));
+      if (!learned.length) {
+        const none = document.createElement('li');
+        none.className = 'none';
+        none.textContent = '未習得被動';
+        learned.push(none);
+      }
+      find('#outcome-passives').replaceChildren(...learned);
     },
   };
 }
