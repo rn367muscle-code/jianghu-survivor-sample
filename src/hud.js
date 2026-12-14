@@ -120,7 +120,7 @@ export function createHud(weapons, passives, actions) {
       shownLevels = choices;
       levelCard.hidden = !choices.length;
       if (!choices.length) return;
-      levelTitle.textContent = `等級 ${level} · ${choices.length === 3 ? '三選一' : '選擇強化'}`;
+      levelTitle.textContent = `境界 ${level} · ${choices.length === 3 ? '三選一' : '選擇強化'}`;
       levelButtons.forEach((button, index) => {
         const entry = choices[index];
         button.hidden = !entry;
@@ -140,7 +140,7 @@ export function createHud(weapons, passives, actions) {
       pausePanel.hidden = !open;
     },
     progress(tokens, run, threshold) {
-      xp.value = `等級 ${run.level}`;
+      xp.value = `境界 ${run.level}`;
       xpBar.max = threshold;
       xpBar.value = run.xp;
       const owned = Object.entries(weapons).filter(([, weapon]) => weapon.owned);
@@ -195,6 +195,7 @@ export function createHud(weapons, passives, actions) {
     },
     end(won, time, kills) {
       outcome.hidden = false;
+      outcome.dataset.result = won ? 'win' : 'lose';
       find('#outcome-title').textContent = won ? '勝利' : '身亡';
       find('#outcome-stats').textContent = `存活 ${clockLabel(time)} · 擊倒 ${kills}`;
     },
