@@ -96,14 +96,18 @@
     .gear, #weapon-hud, #passives { display: flex; align-items: center; gap: 4px; }
     .gear { height: 30px; }
     .chip {
-      box-sizing: border-box; width: 32px; height: 30px; border: 2px solid var(--ink);
-      border-radius: 4px 6px 4px 6px / 6px 4px 6px 4px; display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+      box-sizing: border-box; width: 34px; height: 30px; border: 2px solid var(--ink);
+      border-radius: 4px 6px 4px 6px / 6px 4px 6px 4px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
       color: var(--ink); background: var(--noise), linear-gradient(#f8efd8, #dcc995); font-weight: 800;
       box-shadow: 0 1px 0 #1b161260;
     }
     .chip[data-evolved] { border-color: var(--seal); color: var(--seal); box-shadow: inset 0 0 0 1px #d8a24a, 0 0 6px #d8a24aaa; }
-    #passives .chip { background: var(--noise), linear-gradient(#3a3027, #1b1612); border-color: #1b1612; color: #f3e5c2; box-shadow: inset 0 0 0 1px #b8872e88; }
-    .chip small { font-size: 10px; align-self: end; margin-bottom: 2px; font-weight: 700; }
+    #passives .chip { background: var(--noise), linear-gradient(#e6e8d2, #bfcdb2); border-color: #2f4a5a; color: #1b1612; box-shadow: 0 1px 0 #1b161260, inset 0 0 0 1px #3d6b7a66; }
+    .ic { display: block; flex: none; width: 1em; height: 1em; overflow: visible; }
+    .chip .ic { width: 22px; height: 22px; }
+    .pips { display: flex; gap: 1px; height: 3px; margin-top: 1px; }
+    .pips b { width: 2.5px; height: 2.5px; border-radius: 50%; box-sizing: border-box; border: .5px solid currentColor; opacity: .5; }
+    .pips b.on { background: var(--seal); border-color: var(--seal); opacity: 1; }
     #pause-button {
       position: fixed; top: calc(24px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right));
       width: 44px; height: 44px; font-size: 18px; padding: 0;
@@ -166,10 +170,19 @@
     }
     .choices { display: grid; gap: 12px; }
     .choices button, #level-up button {
-      display: block; width: 100%; padding: 9px 14px 9px 18px; text-align: left; color: var(--ink);
-      box-shadow: 0 3px 0 var(--ink), inset 5px 0 0 var(--seal), inset 0 0 0 1px #fffaf0a0;
+      --tone: var(--ink); --edge: var(--ink);
+      display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 14px 9px 18px; text-align: left; color: var(--ink);
+      border-color: var(--edge);
+      box-shadow: 0 3px 0 var(--edge), inset 5px 0 0 var(--tone), inset 0 0 0 1px #fffaf0a0;
     }
-    .choices button:active, #level-up button:active { box-shadow: 0 1px 0 var(--ink), inset 5px 0 0 var(--seal), inset 0 0 0 1px #fffaf0a0; }
+    .choices button:active, #level-up button:active { box-shadow: 0 1px 0 var(--edge), inset 5px 0 0 var(--tone), inset 0 0 0 1px #fffaf0a0; }
+    /* 品階：墨＝被動、靛＝強化、朱＝新武器、金＝進化 */
+    #level-up button[data-kind="passive"] { --tone: #3a3027; --edge: #1b1612; }
+    #level-up button[data-kind="upgrade"] { --tone: #3d6b7a; --edge: #24424f; }
+    #level-up button[data-kind="weapon"] { --tone: var(--seal-hi); --edge: #8e1b17; background: var(--noise), linear-gradient(#fbeedd, #ecc9a4); }
+    .choices button { --tone: var(--gold); --edge: #8a5f14; background: var(--noise), linear-gradient(#fbf0cf, #e9cf8c); }
+    .choices .ic, #level-up .ic { width: 42px; height: 42px; }
+    .txt { display: block; min-width: 0; flex: 1; }
     .choices button { min-height: 86px; font-size: 15px; }
     .choices small, #level-up small { display: block; color: var(--ink-soft); margin-top: 3px; font-weight: 600; }
     .choices small { font-size: 15px; }
@@ -188,7 +201,11 @@
     #start-button { min-width: 160px; min-height: 52px; font-weight: 800; }
     #pause-panel h3 { margin: 10px 0 4px; font-size: 15px; color: var(--seal); letter-spacing: .15em; }
     .loadout { list-style: none; padding: 0; margin: 0; }
-    .loadout li { padding: 5px 0; border-bottom: 1px dashed #5a463288; }
+    .loadout li { --tone: var(--ink); display: flex; align-items: center; gap: 10px; padding: 5px 0 5px 8px; border-bottom: 1px dashed #5a463288; border-left: 4px solid var(--tone); }
+    .loadout li[data-tone="weapon"] { --tone: #3d6b7a; }
+    .loadout li[data-tone="evolved"] { --tone: var(--gold); }
+    .loadout li[data-tone="passive"] { --tone: #3a3027; }
+    .loadout .ic { width: 36px; height: 36px; }
     .loadout small { display: block; color: var(--ink-soft); font-weight: 600; }
     .pause-actions { display: flex; gap: 12px; margin-top: 14px; }
     .pause-actions button { flex: 1; }

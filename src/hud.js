@@ -1,7 +1,7 @@
 import { CONFIG, formatAffix, resolveAffixes } from './progression.js';
 import { PASSIVES, PASSIVE_CAP } from './passives.js';
+import { iconEl, installIcons } from './icons.js';
 
-const weaponIcons = { blade: '刀', dart: '鏢', talisman: '陣' };
 const routeDetails = {
   blade: {
     A: '出刀較慢，刀氣更長、更窄且傷害更高。把刀尖對準前方的強敵。',
@@ -22,30 +22,45 @@ export function clockLabel(seconds) {
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 }
 
-function chip(icon, level, label, evolved = false) {
+function chip(iconId, route, level, max, label, evolved = false) {
   const item = document.createElement('span');
   item.className = 'chip';
   item.title = label;
   item.setAttribute('aria-label', label);
-  item.textContent = icon;
-  const value = document.createElement('small');
-  value.textContent = level;
-  item.append(value);
+  item.append(iconEl(iconId, route));
+  const pips = document.createElement('i');
+  pips.className = 'pips';
+  for (let i = 1; i <= max; i++) {
+    const pip = document.createElement('b');
+    if (i <= level) pip.className = 'on';
+    pips.append(pip);
+  }
+  item.append(pips);
   item.toggleAttribute('data-evolved', evolved);
   return item;
 }
 
-function loadoutLine(label, detail) {
-  const row = document.createElement('li');
+function textBlock(label, detail) {
+  const box = document.createElement('span');
+  box.className = 'txt';
   const title = document.createElement('strong');
   title.textContent = label;
   const description = document.createElement('small');
   description.textContent = detail;
-  row.append(title, description);
+  box.append(title, description);
+  return box;
+}
+
+function loadoutLine(label, detail, iconId, route, tone) {
+  const row = document.createElement('li');
+  if (tone) row.dataset.tone = tone;
+  if (iconId) row.append(iconEl(iconId, route));
+  row.append(textBlock(label, detail));
   return row;
 }
 
 export function createHud(weapons, passives, actions) {
+  installIcons();
   const find = selector => document.querySelector(selector);
   const grid = find('#weapon-hud');
   const passiveRow = find('#passives');
@@ -100,11 +115,7 @@ export function createHud(weapons, passives, actions) {
     title.textContent = `${spec.name}進化`;
     for (const button of buttons) {
       const route = button.dataset.route;
-      const name = document.createElement('strong');
-      name.textContent = `${route} · ${spec.routes[route]}`;
-      const preview = document.createElement('small');
-      preview.textContent = routeDetails[id][route];
-      button.replaceChildren(name, preview);
+      button.replaceChildren(iconEl(id, route), textBlock(`${route} · ${spec.routes[route]}`, routeDetails[id][route]));
     }
   }
 
@@ -125,8 +136,8 @@ export function createHud(weapons, passives, actions) {
         const entry = choices[index];
         button.hidden = !entry;
         if (!entry) return;
-        button.firstElementChild.textContent = entry.label;
-        button.lastElementChild.textContent = entry.detail;
+        button.dataset.kind = entry.kind;
+        button.replaceChildren(iconEl(entry.id), textBlock(entry.label, entry.detail));
       });
     },
     showStart(started) {
@@ -145,16 +156,16 @@ export function createHud(weapons, passives, actions) {
       xpBar.value = run.xp;
       const owned = Object.entries(weapons).filter(([, weapon]) => weapon.owned);
       grid.replaceChildren(...owned.map(([id, weapon]) =>
-        chip(weaponIcons[id], weapon.level, weaponLabel(id, weapon), Boolean(weapon.evolution))));
+        chip(id, weapon.evolution, weapon.level, CONFIG.maxLevel, weaponLabel(id, weapon), Boolean(weapon.evolution))));
       passiveRow.replaceChildren(...Array.from(passives, ([id, level]) =>
-        chip(PASSIVES[id].icon, level, `${PASSIVES[id].name} Lv${level}`)));
+        chip(id, null, level, PASSIVE_CAP, `${PASSIVES[id].name} Lv${level}`)));
       pauseWeapons.replaceChildren(...owned.map(([id, weapon]) => {
         const passive = passives.get(CONFIG.weapons[id].passive) ?? 0;
         const affixes = resolveAffixes(weapon, weapon.evolution, passive).map(a => formatAffix(a));
-        return loadoutLine(weaponLabel(id, weapon), [weapon.rarity, ...affixes].join(' · '));
+        return loadoutLine(weaponLabel(id, weapon), [weapon.rarity, ...affixes].join(' · '), id, weapon.evolution, weapon.evolution ? 'evolved' : 'weapon');
       }));
       pausePassives.replaceChildren(...Array.from(passives, ([id, level]) =>
-        loadoutLine(`${PASSIVES[id].name} Lv${level}/${PASSIVE_CAP}`, PASSIVES[id].describe(level))));
+        loadoutLine(`${PASSIVES[id].name} Lv${level}/${PASSIVE_CAP}`, PASSIVES[id].describe(level), id, null, 'passive')));
       if (!passives.size) pausePassives.append(loadoutLine('尚未習得', ''));
       tokenCount.value = String(tokens);
     },
