@@ -186,7 +186,7 @@ function bootGame(renderer) {
   });
   const effects = createEffects(scene, document.querySelector('#numbers'), CONFIG.weapons.blade.base.arc, CONFIG.weapons.blade.base.radius);
   const passiveFx = createPassiveFx(scene, !lowDpr && !stressTarget);
-  const combat = createCombat(scene, enemies, grid, player.root.position, damageEnemy, passiveFx.createFieldRune);
+  const combat = createCombat(scene, enemies, grid, player.root.position, damageEnemy, passiveFx.createFieldRune, lowDpr || Boolean(stressTarget));
 
   const STICK_RADIUS = 52; // Knob travel; the visual base radius is 60px.
   const DEADZONE = 0.08;
@@ -829,6 +829,7 @@ function bootGame(renderer) {
       shield -= absorbed;
       amount -= absorbed;
       if (shield === 0) passiveFx.trigger('shatter', position);
+      else if (absorbed > 0) passiveFx.trigger('bellHit', position);
     }
     if (amount <= 0) return hp;
     touchFlash = 0.55;
@@ -1184,6 +1185,7 @@ function bootGame(renderer) {
     if (!paused && stressTarget && enemyCount < stressTarget) updateSpawns(true);
     updateHeroPose();
     effects.step(paused ? 0 : dt, swingProgress(slashAge / SWING_TIME));
+    combat.followSlowMarks();
     passiveFx.step(paused ? 0 : dt, visualTime, position, regenActive, shield > 0, chargeTime > 0 || charged);
     hud.vitals(hp, maxHp, time, boss);
     draw(paused ? 0 : dt, movementDt);
@@ -1213,7 +1215,8 @@ function bootGame(renderer) {
     damagePlayer: amount => damagePlayer(amount, true),
     getEvolutionPrompt: () => ({ open: Boolean(evolutionWeapon), weapon: evolutionWeapon,
       routes: evolutionWeapon ? { ...CONFIG.weapons[evolutionWeapon].routes } : {} }),
-    getFx: passiveFx.getFx,
+    getFx: () => ({ ...passiveFx.getFx(), ...combat.getFx() }),
+    getSeals: combat.getSeals,
     getProgress,
     addKills(count, type = 'zako') {
       const knownType = Object.prototype.hasOwnProperty.call(CONFIG.xp, type);

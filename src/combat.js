@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { createTalismanFx } from './talisman-fx.js';
 import { CONFIG } from './progression.js';
 
-export function createCombat(scene, enemies, grid, player, damageEnemy, createFieldRune = () => null) {
+export function createCombat(scene, enemies, grid, player, damageEnemy, createFieldRune = () => null, simple = false) {
   const c = CONFIG.combat;
   const cap = CONFIG.caps;
   const dartShape = new THREE.BoxGeometry(0.075, 0.075, 0.72);
@@ -13,24 +14,8 @@ export function createCombat(scene, enemies, grid, player, damageEnemy, createFi
     return { mesh, seen: new Set() };
   });
 
-  const ringShape = new THREE.RingGeometry(0.91, 1, 24).rotateX(-Math.PI / 2);
-  const coreShape = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
-  const ringMaterial = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, transparent: true, depthWrite: false });
-  const rings = {
-    waiting: ringMaterial(0xeec275, 0.34),
-    active: ringMaterial(0xffba66, 0.92),
-    core: ringMaterial(0xffa04e, 0.24),
-    burst: ringMaterial(0xffbf65, 0.45),
-  };
-  const arrays = Array.from({ length: cap.arrays }, () => {
-    const mesh = new THREE.Mesh(ringShape, rings.waiting);
-    const core = new THREE.Mesh(coreShape, rings.core);
-    core.position.y = -0.006;
-    mesh.add(core);
-    mesh.visible = core.visible = false;
-    scene.add(mesh);
-    return { mesh, core, rune: createFieldRune(mesh) };
-  });
+  const talismanFx = createTalismanFx(scene, cap.arrays, simple, c.talismanA.innerRadius, createFieldRune);
+  const arrays = talismanFx.seals.map(seal => ({ seal, occupied: false }));
 
   const nearby = [];
   const candidates = [];
@@ -140,23 +125,18 @@ export function createCombat(scene, enemies, grid, player, damageEnemy, createFi
   }
 
   function placeArray(stats, route) {
-    const array = arrays.find(entry => !entry.mesh.visible) ??
+    const array = arrays.find(entry => !entry.occupied) ??
       arrays.reduce((oldest, entry) => entry.age > oldest.age ? entry : oldest);
     Object.assign(array, { x: player.x, z: player.z, delay: stats.delay, radius: stats.radius,
       route, stats, age: 0, nextTick: stats.delay, active: false });
-    array.mesh.position.set(array.x, 0.032, array.z);
-    array.mesh.scale.set(stats.radius, 1, stats.radius);
-    array.mesh.geometry = ringShape;
-    array.mesh.material = rings.waiting;
-    array.mesh.visible = true;
-    array.core.visible = false;
-    if (array.rune) array.rune.visible = false;
-    array.core.scale.setScalar(c.talismanA.innerRadius);
+    array.occupied = true;
+    talismanFx.place(array.seal, array.x, array.z, array.radius, route);
   }
 
   function stepArrays(dt, lingering) {
+    talismanFx.clearMarks();
     for (const array of arrays) {
-      if (!array.mesh.visible) continue;
+      if (!array.occupied && !array.seal.root.visible) continue;
       const { stats, route, delay, radius, x, z } = array;
       const burst = route === 'B';
       const close = delay + stats.duration;
@@ -166,18 +146,11 @@ export function createCombat(scene, enemies, grid, player, damageEnemy, createFi
       const active = array.age >= delay && array.age < close;
       array.active = active;
       if (array.age >= close + (burst ? c.talismanB.flash : 0)) {
-        array.mesh.visible = false;
+        array.occupied = false;
       }
-      if (array.rune) {
-        array.rune.visible = lingering && array.age < close;
-        if (array.rune.visible) {
-          array.rune.rotation.y = array.age * 0.36;
-          array.rune.position.y = 0.12 + Math.sin(array.age * 3) * 0.08;
-        }
-      }
-      array.core.visible = active && route === 'A';
-      array.mesh.geometry = array.age >= close && burst ? coreShape : ringShape;
-      array.mesh.material = array.age >= close && burst ? rings.burst : active ? rings.active : rings.waiting;
+      const expired = array.age >= close ? Math.max(Number.EPSILON, array.age - close) : 0;
+      const flash = burst && expired ? Math.max(0, 1 - expired / c.talismanB.flash) : 0;
+      talismanFx.step(array.seal, array.age, active, expired, flash, lingering);
       const tick = active && !burst && array.age >= array.nextTick;
       if (tick) array.nextTick += stats.tick;
       if (!active && !detonate) continue;
@@ -192,13 +165,16 @@ export function createCombat(scene, enemies, grid, player, damageEnemy, createFi
         if (tick || detonate) {
           damageEnemy(enemy, stats.damage * stats.affixDamage(detonate ? stats.burstDamage : 0), 'talisman', 0, 0);
         }
+        if (active) talismanFx.mark(enemy);
       }
     }
   }
 
   return {
     fireDarts, stepDarts, placeArray, stepArrays,
-    getArrays: () => arrays.filter(a => a.mesh.visible).map(({ active, age, delay, radius, x, z, route }) =>
+    followSlowMarks: talismanFx.followMarks,
+    getFx: talismanFx.getFx, getSeals: talismanFx.getSeals,
+    getArrays: () => arrays.filter(a => a.occupied).map(({ active, age, delay, radius, x, z, route }) =>
       ({ active, age, delay, radius, x, z, route })),
   };
 }

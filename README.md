@@ -42,6 +42,8 @@ Elites first spawn at 1:00, then every 75 seconds. Each elite kill grants one �
 
 Choose up to three of nine passives, each capped at Lv5. 調息, 透勁, and 留痕 retain their weapon synergies. A completed 調息 charge stays ready until the next slash, including after movement resumes. 回春功 regenerates HP, 飲血式 heals on kills, 金鐘罩 generates a shield, 鐵布衫 reduces damage, 凌波微步 adds movement speed and contact dodge, and 會心訣 improves critical hits. Healing comes from passives and kills credit 修為 immediately. Passive effects are inspired by the 00GameDevs effects library (MIT).
 
+鎮岳符 stamps a procedural 八卦 seal into the ground with counter-rotating inkwork, drifting paper motes, and faint indigo marks under slowed enemies. 伏岳陣 highlights its core in gold, and 遷山印 flashes violet-crimson on detonation. Low-DPR and stress modes draw the seal on a single quad. 金鐘罩 forms a translucent bronze bell that rings on absorbed hits, scatters gold shards on break, and descends over the hero when the shield returns.
+
 ## Debug
 
 - `?seed=river` sets the seed for spawns, weapon cadence, critical hits, level-up choices, and affix rolls. Spawn positions also depend on player movement and viewport size.
@@ -52,7 +54,7 @@ Choose up to three of nine passives, each capped at Lv5. 調息, 透勁, and 留
 - `spawnEnemy(type, x, z)`, `forceElite()`, `forceBoss()`, `getEnemies()`, `getArrays()`, `setTimeScale(x)`, and `skipTime(seconds)` exercise combat and pacing. `setInvincible(bool)`, `setHp(hp)`, and `killAll(type)` exercise end states.
 - `startGame()`, `isStarted()`, `pause()`, `resume()`, and `isPaused()` control or report the game and modal state. `getEvolutionPrompt()` reports the current route offer.
 - `getPassives()` returns owned IDs, names, and levels. The IDs are `tiaoxi`, `toujin`, `liuhen`, `regen`, `lifesteal`, `shield`, `ironskin`, `swift`, and `crit`. `grantPassive(id)` acquires or levels one under the regular slot and level limits.
-- `getHp()` returns HP, max HP, and remaining shield. `damagePlayer(n)` applies contact mitigation and bypasses debug invincibility and i-frames. `getFx()` returns visible passive effect counts.
+- `getHp()` returns HP, max HP, and remaining shield. `damagePlayer(n)` applies contact mitigation and bypasses debug invincibility and i-frames. `getFx()` returns visible effect counts, including `bell`, `bellRing`, `bellFragments`, `bellRipple`, `seals`, `sealMotes`, and `sealStamp`. `getSeals()` reports visible seal positions, routes, states, layer rotations, and opacity.
 - `getLevelUp()` returns `{ open, choices: [{ id, kind, label }] }`. `chooseLevelUp(index)` applies a zero-based choice. `setAutoPick(bool)` toggles automatic selection of the first choice. `getPerf()` returns `{ fps, frameMs, enemies, drawCalls }`, with FPS averaged over roughly two seconds.
 - `window.__game.joystick` and `getState().joystick` return touch input snapshots with `active`, `x`, and `y`. Positive axes point right and down in screen space.
 
@@ -63,6 +65,7 @@ Choose up to three of nine passives, each capped at Lv5. 調息, 透勁, and 留
 - `src/figures.js` builds low-poly figures and the instanced enemy batch.
 - `src/enemy-grid.js` indexes live enemies for local combat and separation queries.
 - `src/combat.js` manages pooled darts and talisman fields.
+- `src/talisman-fx.js` draws and pools the procedural seals, motes, and slow marks.
 - `src/progression.js` defines weapon stats, levels, affixes, and encounter defaults.
 - `src/hud.js` renders progress, vitals, level-up and evolution cards, and outcomes.
 - `src/passives.js` defines passive numbers and descriptions.
